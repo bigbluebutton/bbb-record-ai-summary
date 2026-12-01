@@ -1516,6 +1516,9 @@ recording_dir = props['recording_dir']
 raw_archive_dir = "#{recording_dir}/raw/#{meeting_id}"
 log_dir = props['log_dir']
 target_dir = "#{recording_dir}/process/ai-summary/#{meeting_id}"
+# Left in the process dir when the recording has nothing to summarize; the
+# publish step then marks it as published without creating a playback.
+NO_CONTENT_MARKER = 'no-content'.freeze
 playback_dir = format_props['playback_dir']
 
 
@@ -1610,9 +1613,19 @@ unless FileTest.directory?(target_dir)
                       (notes_plain_text && !notes_plain_text.strip.empty?) ||
                       (polls && !polls.empty?) ||
                       !chat_messages.empty?
+    #
+    # This is not a failure: the recording simply has nothing to summarize (e.g.
+    # only the screen was shared). Exiting non-zero would leave a .fail status, and
+    # BigBlueButton's daily cleanup keeps the raw files of any recording that has
+    # a failed format, so they would never be removed. Mark the recording as
+    # processed instead, with a marker that tells the publish step to publish no
+    # playback for it.
     unless has_any_content
-      BigBlueButton.logger.error("Nothing to publish for #{meeting_id}: no transcript, notes, polls, or chat.")
-      exit 1
+      BigBlueButton.logger.info("Nothing to publish for #{meeting_id}: no transcript, notes, polls, or chat. " \
+                                "Marking it as processed without an ai-summary playback.")
+      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "No transcript, notes, polls, or chat for #{meeting_id}\n")
+      File.write(done_file, "Processed #{meeting_id} (nothing to publish)")
+      exit 0
     end
 
     summary = Extractors::SummaryExtractor.extract(
@@ -1814,7 +1827,7 @@ unless FileTest.directory?(target_dir)
     # metrics line at all is indistinguishable from the process being killed.
     emit_ai_summary_metrics(BigBlueButton.logger,
                             stage: 'process', meeting_id: meeting_id, run_id: ai_summary_run_id,
-                            outcome: e.success? ? 'ok' : 'failed', reason: 'no_content',
+                            outcome: e.success? ? 'skipped' : 'failed', reason: 'no_content',
                             script_ms: ai_summary_monotonic_ms - process_started_ms)
     raise
   rescue Exception => e
