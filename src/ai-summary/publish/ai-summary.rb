@@ -91,6 +91,7 @@ STATIC_PUBLISHED_FILES = [
   { filename: 'ai-summary.md',      type: 'md',   category: 'summary'       },
   { filename: 'ai-summary.html',    type: 'html', category: 'summary'       },
   { filename: 'ai-summary.json',    type: 'json', category: 'summary'       },
+  { filename: 'summary.json',       type: 'json', category: 'summary'       },
   { filename: 'transcription.json', type: 'json', category: 'transcription' },
   { filename: 'transcription.vtt',  type: 'vtt',  category: 'transcription' },
 ].freeze
@@ -289,6 +290,12 @@ begin
   copy_process_file_to_publish_dir("ai-summary.html", "ai-summary.html", process_dir, target_dir, BigBlueButton.logger)
 
   copy_process_file_to_publish_dir("ai-summary.json", "ai-summary.json", process_dir, target_dir, BigBlueButton.logger)
+
+  # The structured summary, for integrations that want topics, decisions and
+  # action items without parsing the report. Absent in text mode.
+  if File.exist?("#{process_dir}/summary.json")
+    copy_process_file_to_publish_dir("summary.json", "summary.json", process_dir, target_dir, BigBlueButton.logger)
+  end
   
   copy_process_file_to_publish_dir("transcript_diarized.vtt", "transcription.vtt", process_dir, target_dir, BigBlueButton.logger)
   
