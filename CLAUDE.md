@@ -95,7 +95,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 
 ## Transcription System
 
-`transcribe_audio.rb` exits early if `transcription.json` already exists (delete it to re-run). `transcriber_path` accepts a string or array; each provider runs over all audio tracks and writes `transcription_<name>.json`. The **first** provider's merged output is also written as the canonical `transcription.json` consumed by the process stage. When no provider is configured or available, it falls back to the bundled `whisper_cpp.rb` (binary/model auto-located; override with `WHISPER_BINARY`/`WHISPER_MODEL`).
+`transcribe_audio.rb` exits early if `transcription.json` already exists (delete it to re-run). A track that fails all retries is kept in the output with `"failed": true` and `duration_ms`; the process stage turns these into gaps (`TranscriptExtractor.gaps`), sent to the summary as a `GAPS` section and shown as a notice above the transcript. `transcriber_path` accepts a string or array; each provider runs over all audio tracks and writes `transcription_<name>.json`. The **first** provider's merged output is also written as the canonical `transcription.json` consumed by the process stage. When no provider is configured or available, it falls back to the bundled `whisper_cpp.rb` (binary/model auto-located; override with `WHISPER_BINARY`/`WHISPER_MODEL`).
 
 Every provider script implements the same CLI contract:
 ```

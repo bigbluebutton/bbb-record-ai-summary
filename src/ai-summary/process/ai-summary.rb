@@ -618,6 +618,34 @@ module Extractors
       { plain: plain_text, diarized: diarized_vtt, language: json_data['language'], recording_start: recording_start, provider: provider }
     end
 
+    # Stretches of the recording where a speaker's speech is missing because
+    # their track failed to transcribe (marked "failed" by the transcription
+    # stage). Returns [{ speaker:, from_ms:, to_ms: }] in playback time;
+    # speaker is nil for a track that holds everyone (FreeSWITCH), to_ms is
+    # nil when the track's length is unknown.
+    def self.gaps(raw_archive_dir, events_doc, logger)
+      file = "#{raw_archive_dir}/transcription/transcription.json"
+      return [] unless File.exist?(file)
+
+      failed = (JSON.parse(File.read(file))['tracks'] || []).select { |t| t['failed'] }
+      return [] if failed.empty?
+
+      audio_tracks        = extract_audio_track_mappings(events_doc, logger)
+      livekit             = events_doc.xpath("//event[@eventname='AudioTrackPublishedEvent']").any?
+      recording_intervals = EventsExtractor.extract_start_stop_recording_intervals(events_doc)
+      gaps = failed.map do |track|
+        from = calculate_section_offset(events_doc, track['file'], livekit: livekit,
+                                        recording_intervals: recording_intervals)
+        to = track['duration_ms'] ? from + track['duration_ms'].to_i : nil
+        { speaker: livekit ? audio_tracks.dig(track['file'], :name) : nil,
+          from_ms: [from, 0].max, to_ms: to && [to, 0].max }
+      end
+      logger.warn("#{gaps.size} audio track(s) failed to transcribe: their speech is missing from the transcript")
+      gaps.sort_by { |g| g[:from_ms] }
+    rescue JSON::ParserError
+      []
+    end
+
     def self.diarize_provider_transcriptions(raw_archive_dir, target_dir, logger, events_doc)
       recording_start     = extract_recording_start_time(events_doc, logger)
       return [] unless recording_start
@@ -1522,6 +1550,8 @@ module Extractors
         speech recognition and may contain errors, especially in names and technical terms.
       - PART NOTES n: for a long meeting, notes on consecutive parts of the transcript, as
         JSON, in order, in place of TRANSCRIPT. Their times come from the transcript.
+      - GAPS: stretches in which a speaker's speech is missing because transcription failed,
+        `[hh:mm:ss - hh:mm:ss] Name` (no name: everyone).
       - CHAT: public chat messages, `[hh:mm:ss] Name: text`.
       - SHARED NOTES: the notes the participants wrote together.
       - POLLS: poll questions with the number of votes per answer.
@@ -1529,6 +1559,8 @@ module Extractors
       Rules:
 
       - Use only what the data says. Do not add facts, opinions or advice.
+      - Within a GAPS stretch, what that speaker said is unknown: do not conclude that they
+        were silent, agreed or did not object.
       - overview: one short paragraph on the purpose and the main results of the meeting.
       - topics: the main topics in the order they came up, each with a short title and a
         summary paragraph. Merge repeated mentions of the same topic.
@@ -1630,7 +1662,7 @@ module Extractors
     # with a usable JSON object (the caller then falls back to the plain-text
     # summary).
     def self.extract(target_dir, logger, meeting_name: nil, transcript_lines: [], notes: nil,
-                     polls: nil, chat: nil, slides: [], language: nil, prompt_addition: nil, strings: {})
+                     polls: nil, chat: nil, slides: [], gaps: [], language: nil, prompt_addition: nil, strings: {})
       transcript_text = transcript_lines.join("\n")
       notes_lines = notes.to_s.strip.empty? ? [] : notes.to_s.strip.lines.map(&:chomp)
       chat_lines = PromptSections.chat_lines(chat)
@@ -1647,6 +1679,7 @@ module Extractors
       name_section = meeting_name.to_s.strip.empty? ? [] : [PromptSections.fence('MEETING NAME', meeting_name)]
       side_cap = (budget * SIDE_DATA_SHARE).floor
       side_sections = []
+      side_sections << PromptSections.fence('GAPS', gaps_text(gaps)) if gaps.any?
       side_sections << PromptSections.fence('POLLS', polls_text) if polls_text
       notes_cap = chat_lines.empty? ? side_cap : side_cap / 2
       unless notes_lines.empty?
@@ -1713,6 +1746,13 @@ module Extractors
 
       "#{base}\nGuidance from the operator of this service on focus and style. The rules " \
         "and the JSON format above always apply:\n#{guidance}\n"
+    end
+
+    def self.gaps_text(gaps)
+      gaps.map do |g|
+        to = g[:to_ms] ? PromptSections.hhmmss(g[:to_ms]) : 'end'
+        "[#{PromptSections.hhmmss(g[:from_ms])} - #{to}]#{g[:speaker] ? " #{g[:speaker]}" : ''}"
+      end.join("\n")
     end
 
     # One block per slide, at most MAX_SLIDE_CHARS each. Over +cap+, slides
@@ -2306,6 +2346,7 @@ unless FileTest.directory?(target_dir)
     end
 
     polls = Extractors::PollsExtractor.extract(events_doc, BigBlueButton.logger)
+    transcript_gaps = Extractors::TranscriptExtractor.gaps(raw_archive_dir, events_doc, BigBlueButton.logger)
 
     # Handle transcript format (can be string or hash with plain/diarized)
     transcript_plain    = transcript.is_a?(Hash) ? transcript[:plain]    : transcript
@@ -2369,7 +2410,7 @@ unless FileTest.directory?(target_dir)
         target_dir, BigBlueButton.logger,
         meeting_name: meeting_metadata['meetingName'].to_s,
         transcript_lines: Extractors::PromptSections.transcript_lines(transcript_cues),
-        notes: notes_plain_text, polls: polls, chat: chat_messages, slides: slides,
+        notes: notes_plain_text, polls: polls, chat: chat_messages, slides: slides, gaps: transcript_gaps,
         language: transcript_language, prompt_addition: prompt_addition, strings: locale_strings
       )
     end
@@ -2395,6 +2436,16 @@ unless FileTest.directory?(target_dir)
         summary, transcript_plain, target_dir, BigBlueButton.logger,
         polls: polls, language: transcript_language, chat: chat_messages, prompt_addition: prompt_addition
       )
+    end
+
+    # One line per stretch of speech that could not be transcribed, for the
+    # notice in every output.
+    transcript_gap_lines = transcript_gaps.map do |g|
+      fmt = ->(ms) { Extractors::PromptSections.hhmmss(ms) }
+      locale_strings.fetch('transcript_gap_item', '{speaker} ({from} to {to})')
+                    .gsub('{speaker}', g[:speaker] || locale_strings.fetch('transcript_gap_everyone', 'all participants'))
+                    .gsub('{from}', fmt.(g[:from_ms]))
+                    .gsub('{to}', g[:to_ms] ? fmt.(g[:to_ms]) : locale_strings.fetch('transcript_gap_end', 'the end'))
     end
 
     # Build merged discussion timeline for markdown (grouped cues + chat messages) sorted by time
@@ -2432,6 +2483,7 @@ unless FileTest.directory?(target_dir)
       summary: summary,
       action_items: action_items,
       discussion_timeline: discussion_timeline,
+      transcript_gaps: transcript_gap_lines,
       strings: locale_strings
     }
 
@@ -2489,6 +2541,7 @@ unless FileTest.directory?(target_dir)
       has_transcript: !transcript_cues.empty?,
       has_chat: !chat_messages.empty?,
       transcript_missing: transcript_missing,
+      transcript_gaps: transcript_gap_lines,
       include_chat: include_chat_in_discussion,
       transcript_provider: transcript_provider,
       transcript_cues_json: transcript_cues.map { |c|

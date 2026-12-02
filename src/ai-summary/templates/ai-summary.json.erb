@@ -72,6 +72,9 @@ end
 
 if @transcript_diarized && !@transcript_diarized.empty?
   blocks << heading_block.(@strings["heading_transcription_diarized"], 2)
+  if @transcript_gaps && !@transcript_gaps.empty?
+    blocks << paragraph_block.(text_node.("#{@strings.fetch('transcript_gaps_notice', 'Part of the audio could not be transcribed:')} #{@transcript_gaps.join('; ')}.", italic: true))
+  end
   @transcript_diarized.each do |cue|
     blocks << paragraph_block.(
       text_node.("[#{cue[:start]} → #{cue[:end]}] #{cue[:speaker]}:", bold: true),

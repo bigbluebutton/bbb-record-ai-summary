@@ -89,10 +89,13 @@ Each provider writes `transcription_<name>.json`. The first provider's output is
       "segments": [
         { "offsets": { "from": 1200, "to": 4800 }, "text": "Hello everyone." }
       ]
-    }
+    },
+    { "file": "other-track.webm", "segments": [], "failed": true, "duration_ms": 912000 }
   ]
 }
 ```
+
+A track that could not be transcribed after all retries is kept with `"failed": true` and its audio length, so the process stage can tell missing speech from silence (see `TranscriptExtractor.gaps`).
 
 If `transcription.json` already exists, the script exits immediately without re-transcribing (delete it to force a re-run).
 
@@ -161,6 +164,7 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
   - Cue duration exceeds `MAX_CUE_DURATION_MS = 15_000`
 - Long cues are further split at sentence boundaries (`.!?`) with proportional timestamp interpolation
 - Returns `{ plain: String, diarized: String }` (WebVTT)
+- **`gaps`** (public) — turns the tracks marked `"failed"` into `[{speaker:, from_ms:, to_ms:}]` stretches in playback time (speaker nil for a FreeSWITCH track that holds everyone). They are sent to the structured summary as a `GAPS` section, whose prompt rule forbids reading the missing speech as silence or consent, and every output shows a localized notice (`transcript_gaps_notice`) above the transcript
 - **`diarize_provider_transcriptions`** (public, called after `extract`) — finds all `transcription_<name>.json` files in the raw transcription dir, applies the same diarization pipeline to each, and writes `transcript_diarized_<name>.json` to the process dir
 
 **`StructuredSummaryExtractor`** (default, `llm.summary_mode: structured`)
