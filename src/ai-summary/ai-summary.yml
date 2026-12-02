@@ -62,7 +62,23 @@ llm:
   # When omitted, the system prompt instructs the LLM to detect the language automatically.
   language: 'en'
 
-  # System prompt for summarization
+  # How the summary is produced:
+  #   structured (default): one call returns the summary as JSON (overview,
+  #     topics, decisions, action items, open questions, with the time in the
+  #     recording where each came up), rendered into every output. The format
+  #     instructions are built in; put focus or style wishes in summary_guidance.
+  #   text: the earlier free-text summary written from system_prompt, plus a
+  #     separate call for the action items. Also used automatically when a
+  #     structured answer cannot be read.
+  summary_mode: structured
+
+  # Extra instructions for the structured summary (focus, tone, length), e.g.
+  #   summary_guidance: "Keep topic summaries to two sentences."
+  # When unset, an llm.system_prompt set in /etc/bigbluebutton/ai-summary.yml
+  # is used as guidance instead.
+  summary_guidance: ''
+
+  # System prompt for the text summary_mode
   system_prompt: |
     You are summarizing a BigBlueButton meeting. You will receive the shared notes
     and audio transcript from the meeting.
