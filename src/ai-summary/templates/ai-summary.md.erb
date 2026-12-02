@@ -69,6 +69,16 @@
 ---
 
 <% end %>
+<% if @action_items && !@action_items.empty? %>
+## <%= @strings["heading_action_items"] %>
+
+<% @action_items.each do |ai| -%>
+- **<%= ai[:owner] %>:** <%= ai[:label] %><%= ai[:at] ? " (#{ai[:at]})" : '' %>
+<% end -%>
+
+---
+
+<% end %>
 <% if @word_count %>
 *<%= @strings["word_count_label"] %> <%= @word_count %> <%= @strings["word_count_unit"] %>*
 <% end %>
