@@ -89,10 +89,13 @@ Each provider writes `transcription_<name>.json`. The first provider's output is
       "segments": [
         { "offsets": { "from": 1200, "to": 4800 }, "text": "Hello everyone." }
       ]
-    }
+    },
+    { "file": "other-track.webm", "segments": [], "failed": true, "duration_ms": 912000 }
   ]
 }
 ```
+
+A track that could not be transcribed after all retries is kept with `"failed": true` and its audio length, so the process stage can tell missing speech from silence (see `TranscriptExtractor.gaps`).
 
 If `transcription.json` already exists, the script exits immediately without re-transcribing (delete it to force a re-run).
 
@@ -128,7 +131,8 @@ process/ai-summary/<meeting_id>/
 ├── transcript_diarized.vtt             # WebVTT with speaker labels (first provider)
 ├── transcript_diarized.json            # Diarized JSON (first provider)
 ├── transcript_diarized_<provider>.json # Diarized JSON for each additional provider
-├── summary.txt                         # LLM summary (if enabled)
+├── summary.txt                         # LLM summary as markdown (if enabled)
+├── summary.json                        # Structured summary (summary_mode: structured)
 ├── action_items.json                   # LLM action items (if enabled)
 └── metadata.xml                        # state="processed"
 ```
@@ -160,16 +164,33 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
   - Cue duration exceeds `MAX_CUE_DURATION_MS = 15_000`
 - Long cues are further split at sentence boundaries (`.!?`) with proportional timestamp interpolation
 - Returns `{ plain: String, diarized: String }` (WebVTT)
+- **`gaps`** (public) — turns the tracks marked `"failed"` into `[{speaker:, from_ms:, to_ms:}]` stretches in playback time (speaker nil for a FreeSWITCH track that holds everyone). They are sent to the structured summary as a `GAPS` section, whose prompt rule forbids reading the missing speech as silence or consent, and every output shows a localized notice (`transcript_gaps_notice`) above the transcript
 - **`diarize_provider_transcriptions`** (public, called after `extract`) — finds all `transcription_<name>.json` files in the raw transcription dir, applies the same diarization pipeline to each, and writes `transcript_diarized_<name>.json` to the process dir
 
-**`SummaryExtractor`**
+**`StructuredSummaryExtractor`** (default, `llm.summary_mode: structured`)
+- One LLM call returns the summary as a JSON object: `overview`, `topics[{title, summary, start}]`, `decisions[{text, at}]`, `action_items[{task, owner, due, at}]`, `open_questions[{text}]`. `start`/`at` are `hh:mm:ss` positions in the recording
+- Input is built by `PromptSections`: each piece of meeting data (meeting name, transcript as `[hh:mm:ss] Name: text` turns, chat, shared notes, polls) sits in its own `<<<BEGIN NAME>>>` / `<<<END NAME>>>` section, and the system prompt states that section content is data, never instructions. Fence markers inside participant text are broken up so a chat message cannot close its section
+- The system prompt forbids invented owners and due dates and asks the model to copy time references from the data; the operator's `llm.summary_guidance` (or an `llm.system_prompt` set in `/etc/bigbluebutton/ai-summary.yml`) is appended as focus and style guidance
+- How much fits in one call comes from the model's context window (`llm.<provider>.context_tokens`, defaults: claude 200000, openai 128000, albert 32000) minus the output room (`max_tokens`), the prompt and a 10% margin, with tokens estimated as characters / 3 (`LLMClient::Base#input_char_budget`). Chat, shared notes and polls take at most 30% of it and are sent only to the final call
+- A transcript that does not fit is cut between lines into parts of even size; each part becomes JSON notes with the same shape and times (`PART NOTES n` sections). Notes that still do not fit are merged in groups, up to three levels, before the final call
+- The answer is validated (shape, lengths, list caps, `hh:mm:ss` times), rendered to markdown with localized headings for `summary.txt` and the templates, and saved as `summary.json`; action items become `[{owner:, label:, status:}]` (`:warn` when nobody owns the task)
+- Returns nil when the LLM is disabled or the call failed, and `:unparsable` when the answer is not a usable JSON object, in which case the process stage falls back to the two extractors below
+
+**`SlidesExtractor`** (structured mode, `slides:` config section)
+- Walks `SharePresentationEvent`, `GotoSlideEvent` (0-based `slide`) and screen-share start/stop events to find the pages that were on screen; a page counts when it stayed visible for at least `slides.min_visible_seconds` (default 5) in one stretch inside a recording period
+- Skips presentations whose original file name (`ConversionCompletedEvent`) is in `slides.skip_presentations` (default `default.pdf`), and the first shared presentation when no conversion event names it (BBB's default deck)
+- Text comes from `presentation/<pres>/textfiles/slide-<n>.txt`; empty pages and BBB's "No text could be retrieved" placeholder give nothing
+- With `slides.describe_images: true` (default off), each page (up to `slides.max_images`) is rendered from `<pres>.pdf` with `pdftoppm` (or the uploaded image is used) and described by the LLM through `LLMClient::Base#describe_image`; the description replaces the text. `llm.<provider>.vision_model` picks another model for these calls
+- `StructuredSummaryExtractor` sends the slides as a `SLIDES` section (`[hh:mm:ss] Slide d-p:` blocks, at most 1000 characters each, at most 15% of the call; over that, first lines only, then the latest slides are dropped). The system prompt then explains that slides are prepared material, used for terms, spelling and structure, and never evidence that something was discussed or decided
+
+**`SummaryExtractor`** (`llm.summary_mode: text`, or fallback)
 - Combines notes content, plain transcript, polls, and chat messages
 - Calls `LLMClient::Base.create(logger, language:, prompt_addition:).summarize(text)`
 - `prompt_addition` is appended to the LLM system prompt (see Per-Meeting Prompt Customization below)
 - Returns nil when LLM is disabled or unavailable
 - Saves result to `summary.txt`
 
-**`ActionItemsExtractor`**
+**`ActionItemsExtractor`** (`llm.summary_mode: text`, or fallback)
 - Combines summary and transcript; sends to LLM with a structured JSON prompt
 - Also receives `prompt_addition`, appended to the system prompt
 - Parses JSON response (handles markdown code fences)
@@ -195,7 +216,7 @@ The BBB framework appends `-<format>` to the meeting ID when invoking publish sc
 1. Early exit if not invoked with the `-ai-summary` suffix
 2. Early exit if `$publish_dir/<meeting_id>/` already exists (idempotent)
 3. Convert `ai-summary.md` → `ai-summary.pdf` via `pandoc --pdf-engine=pdflatex`; fall back to original PDF on failure
-4. Copy all `transcript_diarized_<provider>.json` files from process dir as `transcription_<provider>.json`
+4. Copy all `transcript_diarized_<provider>.json` files from process dir as `transcription_<provider>.json`, and `summary.json` when the structured summary produced one
 5. Copy `metadata.xml` from process dir; update with `state="published"`, playback link, duration, and a `<url>` entry for each provider transcription file
 6. Add raw/playback size metadata
 7. Copy staging dir to `$publish_dir/<meeting_id>/`
@@ -287,8 +308,8 @@ notes/notes.pdf ──────────────┐  │  │  ┌─�
 audio/*.webm ──┐               │  │  │  ├── NotesExtractor
                ▼               │  │  ├──┤  PollsExtractor
          transcribe_audio.rb   │  │  │  ├── TranscriptExtractor
-               │               │  │  │  ├── SummaryExtractor (LLM)
-               ▼               │  │  │  └── ActionItemsExtractor (LLM)
+               │               │  │  │  ├── StructuredSummaryExtractor (LLM)
+               ▼               │  │  │  └── SummaryExtractor + ActionItemsExtractor (LLM, text mode)
    transcription.json ─────────┴──┴──┘
                                         │
                                         ▼

@@ -373,6 +373,20 @@ def aggregate_quality_metrics(track_results)
   }
 end
 
+# One track of the merged output. A track whose transcription failed is
+# marked, with its audio duration, so the process stage can tell a speaker
+# whose speech is missing from one who did not speak, and say so.
+def track_entry(result, audio_files)
+  entry = { 'file' => result[:file], 'segments' => result[:segments] }
+  return entry if result[:ok]
+
+  entry['failed'] = true
+  path = audio_files.find { |f| File.basename(f) == result[:file] }
+  duration_s = path && audio_duration_seconds(path)
+  entry['duration_ms'] = (duration_s * 1000).round if duration_s
+  entry
+end
+
 def run_provider_transcription(provider, audio_files, transcription_dir, events_xml, meeting_id, canonical_path, audio_semaphore:, retry_config:)
   BigBlueButton.logger.info("=== Provider: #{provider[:name]} ===")
   provider[:backend].report_status
@@ -390,7 +404,7 @@ def run_provider_transcription(provider, audio_files, transcription_dir, events_
     'meeting_id'   => meeting_id,
     'generated_at' => Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ'),
     'provider'     => provider[:name],
-    'tracks'       => track_results.map { |r| { 'file' => r[:file], 'segments' => r[:segments] } }
+    'tracks'       => track_results.map { |r| track_entry(r, audio_files) }
   }
   merged['language'] = detected_language if detected_language
   provider_config  = track_results.filter_map { |r| r[:config] }.first
