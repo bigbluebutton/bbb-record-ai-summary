@@ -243,15 +243,18 @@ if FileTest.directory?(final_publish_dir)
   exit 0
 end
 
-# The process step found nothing to summarize and left this marker. There is no
-# playback to publish, but the recording is done: write the success status so it
-# is not reported as failed and its raw files can be cleaned up.
+# The process step left this marker because the recording has nothing to
+# summarize (reason=no_content) or ai-summary is switched off for the meeting
+# (reason=disabled). There is no playback to publish, but the recording is
+# done: write the success status so it is not reported as failed and its raw
+# files can be cleaned up.
 NO_CONTENT_MARKER = 'no-content'.freeze
 if File.exist?("#{process_dir}/#{NO_CONTENT_MARKER}")
-  BigBlueButton.logger.info("Nothing to publish for #{meeting_id}: no ai-summary playback created.")
+  skip_reason = File.read("#{process_dir}/#{NO_CONTENT_MARKER}")[/^reason=(\w+)/, 1] || 'no_content'
+  BigBlueButton.logger.info("Nothing to publish for #{meeting_id} (#{skip_reason}): no ai-summary playback created.")
   emit_ai_summary_metrics(BigBlueButton.logger,
                           stage: 'pipeline', meeting_id: meeting_id, run_id: ai_summary_run_id,
-                          outcome: 'skipped', reason: 'no_content')
+                          outcome: 'skipped', reason: skip_reason)
   FileUtils.rm_rf(process_dir)
   File.write("#{recording_dir}/status/published/#{meeting_id}-ai-summary.done", "Published #{meeting_id} (nothing to publish)")
   exit 0
