@@ -55,7 +55,7 @@ There are exactly **two** config files, both tracked in git with safe defaults, 
 
 | Config | Override | Contents |
 |---|---|---|
-| `src/ai-summary/ai-summary.yml` (deployed to `/usr/local/bigbluebutton/core/scripts/ai-summary.yml`) | `/etc/bigbluebutton/ai-summary.yml` | Root format keys (`publish_dir`, `playback_dir`, `format`, `locale`, `include_chat_in_discussion`, `transcript_group_gap_seconds`), `llm:` section (provider, API keys, per-provider model config, system prompt, `language`), `docs:` section |
+| `src/ai-summary/ai-summary.yml` (deployed to `/usr/local/bigbluebutton/core/scripts/ai-summary.yml`) | `/etc/bigbluebutton/ai-summary.yml` | Root format keys (`enabled_by_default`, `publish_dir`, `playback_dir`, `format`, `locale`, `include_chat_in_discussion`, `transcript_group_gap_seconds`), `llm:` section (provider, API keys, per-provider model config, system prompt, `language`), `docs:` section |
 | `src/scripts/transcription/transcription.yml` (deployed to `/usr/local/bigbluebutton/core/lib/transcription/transcription.yml`) | `/etc/bigbluebutton/post-archive-transcription.yml` | `transcriber_path` (string or array), per-provider `openai:` / `albert:` sections |
 
 Environment variables take priority over config file values for API keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `ALBERT_API_KEY`.
@@ -109,7 +109,7 @@ Providers in `src/scripts/transcription/`:
 
 ## LLM Client (`src/ai-summary/lib/llm_client.rb`)
 
-Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` returns `ClaudeClient`, `OpenAIClient`, `AlbertClient`, or `DisabledClient` (no-op) based on `llm.provider`. `prompt_addition` is appended to the system prompt and is sourced from the `bbb-ai-summary-prompt-addition` meeting metadata key. `llm.language` forces the summary output language; unset means auto-detect.
+Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` returns `ClaudeClient`, `OpenAIClient`, `AlbertClient`, or `DisabledClient` (no-op) based on `llm.provider`. `prompt_addition` is appended to the system prompt and is sourced from the `bbb-ai-summary-prompt-addition` meeting metadata key. The `bbb-ai-summary-enabled` meeting metadata key (else the root `enabled_by_default`) switches the whole pipeline on or off per meeting: `transcribe_audio.rb` skips transcription and the process stage writes the `no-content` marker with `reason=disabled`. `llm.language` forces the summary output language; unset means auto-detect.
 
 **Production-only**: the client raises when `__dir__` is outside `/usr/local/bigbluebutton/core` — the dev harness satisfies this by symlinking `llm_client.rb` under the BBB core tree.
 

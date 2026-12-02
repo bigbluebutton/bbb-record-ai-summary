@@ -16,6 +16,13 @@ transcript_group_gap_seconds: 1
 # Falls back to 'en' if the locale file is not found.
 locale: 'en'
 
+# Whether meetings get an ai-summary (transcription, summary, playback) when
+# their creator did not say. A front end can decide per meeting with the
+# create parameter meta_bbb-ai-summary-enabled=true or =false, which always
+# wins. Set this to false to make ai-summary opt-in: only meetings created
+# with meta_bbb-ai-summary-enabled=true are transcribed and summarized.
+enabled_by_default: true
+
 # ── LLM summarization ─────────────────────────────────────
 llm:
   # Provider selection: 'claude', 'openai', 'albert', or 'disabled'
