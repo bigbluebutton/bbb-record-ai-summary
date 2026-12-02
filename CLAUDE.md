@@ -74,6 +74,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
 | `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
+| `SlidesExtractor` | Pages shown on screen for at least `slides.min_visible_seconds` inside a recording period (`SharePresentationEvent`/`GotoSlideEvent`, screen share hides them; BBB's default deck skipped), with text from `presentation/<pres>/textfiles/slide-<n>.txt`; with `slides.describe_images` the page is rendered by `pdftoppm` and described by the LLM (`describe_image`, optional `llm.<provider>.vision_model`). Sent as a `SLIDES` section in structured mode |
 | `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
 | `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
@@ -119,7 +120,7 @@ Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` r
 - Process script receives `<meeting_id>`; publish script receives `<meeting_id>-ai-summary`
 - Status files: `recording/status/processed/<meeting_id>-ai-summary.done`, `recording/status/published/<meeting_id>-ai-summary.done|.fail`
 - Scripts require the BBB core library `/usr/local/bigbluebutton/core/lib/recordandplayback` (real on a BBB server, shim from `dev/lib/` otherwise)
-- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
+- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp, node + node-vad, and poppler-utils (`pdftoppm`, for `slides.describe_images`); gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
 
 ## Logging
 

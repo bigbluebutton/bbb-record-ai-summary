@@ -9,7 +9,7 @@ Homepage: https://bigbluebutton.org/
 Package: bbb-record-ai-summary
 Architecture: all
 Depends: ${misc:Depends}, bbb-record-core, pandoc, texlive-xetex, texlive-fonts-recommended, texlive-plain-generic
-Recommends: nodejs
+Recommends: nodejs, poppler-utils
 Description: BigBlueButton AI summary recording format
  Adds AI-powered features to BBB recordings: audio transcription,
  speaker-labeled WebVTT output, LLM-generated meeting summaries,

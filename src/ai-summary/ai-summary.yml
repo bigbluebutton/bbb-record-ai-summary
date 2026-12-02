@@ -104,6 +104,27 @@ llm:
 
     Keep the summary clear, professional, and under 500 words.
 
+# ── Slides as summary context ─────────────────────────────
+# The slides shown while recording help the summary get names, terms and the
+# structure of the meeting right. Used by the structured summary_mode only.
+slides:
+  # Send the text of the slides that were on screen to the LLM.
+  enabled: true
+  # A page counts when it stayed on screen this long in one stretch while
+  # recording; pages that were skipped through are left out.
+  min_visible_seconds: 5
+  # Original file names of presentations never sent (BBB's default deck).
+  skip_presentations: ['default.pdf']
+  # Also send each slide's image to the LLM and use its description instead of
+  # the extracted text. Helps with scanned decks, charts, tables and image-only
+  # slides, at the cost of one LLM call per slide. Images can show more
+  # personal data than text (faces, screenshots), so this is off by default.
+  # Needs pdftoppm (poppler-utils) and a model that accepts images: the
+  # provider's model, or llm.<provider>.vision_model when set.
+  describe_images: false
+  # Most slides described per recording.
+  max_images: 30
+
 # ── La Suite Numérique Docs integration (formerly docs.yml) ──────────────────
 docs:
   # Set to false to disable publishing to Docs entirely.

@@ -172,6 +172,13 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 - The answer is validated (shape, lengths, list caps, `hh:mm:ss` times), rendered to markdown with localized headings for `summary.txt` and the templates, and saved as `summary.json`; action items become `[{owner:, label:, status:}]` (`:warn` when nobody owns the task)
 - Returns nil when the LLM is disabled or the call failed, and `:unparsable` when the answer is not a usable JSON object, in which case the process stage falls back to the two extractors below
 
+**`SlidesExtractor`** (structured mode, `slides:` config section)
+- Walks `SharePresentationEvent`, `GotoSlideEvent` (0-based `slide`) and screen-share start/stop events to find the pages that were on screen; a page counts when it stayed visible for at least `slides.min_visible_seconds` (default 5) in one stretch inside a recording period
+- Skips presentations whose original file name (`ConversionCompletedEvent`) is in `slides.skip_presentations` (default `default.pdf`), and the first shared presentation when no conversion event names it (BBB's default deck)
+- Text comes from `presentation/<pres>/textfiles/slide-<n>.txt`; empty pages and BBB's "No text could be retrieved" placeholder give nothing
+- With `slides.describe_images: true` (default off), each page (up to `slides.max_images`) is rendered from `<pres>.pdf` with `pdftoppm` (or the uploaded image is used) and described by the LLM through `LLMClient::Base#describe_image`; the description replaces the text. `llm.<provider>.vision_model` picks another model for these calls
+- `StructuredSummaryExtractor` sends the slides as a `SLIDES` section (`[hh:mm:ss] Slide d-p:` blocks, at most 1000 characters each, at most 15% of the call; over that, first lines only, then the latest slides are dropped). The system prompt then explains that slides are prepared material, used for terms, spelling and structure, and never evidence that something was discussed or decided
+
 **`SummaryExtractor`** (`llm.summary_mode: text`, or fallback)
 - Combines notes content, plain transcript, polls, and chat messages
 - Calls `LLMClient::Base.create(logger, language:, prompt_addition:).summarize(text)`
