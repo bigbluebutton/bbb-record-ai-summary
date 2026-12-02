@@ -188,6 +188,38 @@ module LLMClient
       @config['provider'].to_s
     end
 
+    # Context window assumed when llm.<provider>.context_tokens is not set.
+    # Albert serves models of many sizes, so its default is conservative.
+    DEFAULT_CONTEXT_TOKENS = { 'claude' => 200_000, 'openai' => 128_000, 'albert' => 32_000 }.freeze
+    # Output room assumed when llm.<provider>.max_tokens is not set (reasoning
+    # models also spend output tokens on thinking).
+    DEFAULT_OUTPUT_TOKENS = 8_192
+    # No tokenizer: estimate tokens as characters / 3, which over-counts for
+    # English and most European languages, so the budget errs on the safe side.
+    CHARS_PER_TOKEN = 3.0
+    # Share of the context kept free for the estimate's error and the message
+    # framing.
+    CONTEXT_MARGIN = 0.10
+    MIN_INPUT_CHARS = 8_000
+
+    def context_tokens
+      (@provider_config['context_tokens'] || DEFAULT_CONTEXT_TOKENS[provider_name] || 32_000).to_i
+    end
+
+    def max_output_tokens
+      (@provider_config['max_tokens'] || DEFAULT_OUTPUT_TOKENS).to_i
+    end
+
+    # Characters of meeting data one call can carry next to a system prompt of
+    # +prompt_chars+ characters: the context minus the output room, the prompt
+    # and a margin. Never below MIN_INPUT_CHARS, so a misconfigured small
+    # context still makes progress.
+    def input_char_budget(prompt_chars)
+      tokens = context_tokens - max_output_tokens - (prompt_chars / CHARS_PER_TOKEN).ceil -
+               (context_tokens * CONTEXT_MARGIN).ceil
+      [(tokens * CHARS_PER_TOKEN).floor, MIN_INPUT_CHARS].max
+    end
+
     protected
 
     # Times one logical LLM call and records it in Base.call_log. Wrapping here
