@@ -55,7 +55,7 @@ There are exactly **two** config files, both tracked in git with safe defaults, 
 
 | Config | Override | Contents |
 |---|---|---|
-| `src/ai-summary/ai-summary.yml` (deployed to `/usr/local/bigbluebutton/core/scripts/ai-summary.yml`) | `/etc/bigbluebutton/ai-summary.yml` | Root format keys (`publish_dir`, `playback_dir`, `format`, `locale`, `include_chat_in_discussion`, `transcript_group_gap_seconds`), `llm:` section (provider, API keys, per-provider model config, system prompt, `language`), `docs:` section |
+| `src/ai-summary/ai-summary.yml` (deployed to `/usr/local/bigbluebutton/core/scripts/ai-summary.yml`) | `/etc/bigbluebutton/ai-summary.yml` | Root format keys (`publish_dir`, `playback_dir`, `format`, `locale` (`auto` follows the summary language), `include_chat_in_discussion`, `transcript_group_gap_seconds`), `llm:` section (provider, API keys, per-provider model config, system prompt, `language`), `docs:` section |
 | `src/scripts/transcription/transcription.yml` (deployed to `/usr/local/bigbluebutton/core/lib/transcription/transcription.yml`) | `/etc/bigbluebutton/post-archive-transcription.yml` | `transcriber_path` (string or array), per-provider `openai:` / `albert:` sections |
 
 Environment variables take priority over config file values for API keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `ALBERT_API_KEY`.
@@ -79,7 +79,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 
 `TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), uses `BigBlueButton::Events.first_event_timestamp` as recording start, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
 
-**Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb`, `ai-summary.html.erb`, `ai-summary.json.erb`. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
+**Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb`, `ai-summary.html.erb`, `ai-summary.json.erb`. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key; `auto` (the default) follows the summary language, `llm.language` or else the transcription-detected language (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
 
 **Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
 
