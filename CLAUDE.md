@@ -73,7 +73,9 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
-| `SummaryExtractor` | LLM summary from notes + transcript; accepts `prompt_addition:` |
+| `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
+| `SlidesExtractor` | Pages shown on screen for at least `slides.min_visible_seconds` inside a recording period (`SharePresentationEvent`/`GotoSlideEvent`, screen share hides them; BBB's default deck skipped), with text from `presentation/<pres>/textfiles/slide-<n>.txt`; with `slides.describe_images` the page is rendered by `pdftoppm` and described by the LLM (`describe_image`, optional `llm.<provider>.vision_model`). Sent as a `SLIDES` section in structured mode |
+| `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
 | `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
 
@@ -81,19 +83,19 @@ All extractors are defined **inline in this file** under the `Extractors` module
 
 **Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb`, `ai-summary.html.erb`, `ai-summary.json.erb`. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
 
-**Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
+**Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `summary.json` (structured mode), `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
 
 ## Publish Stage (`src/ai-summary/publish/ai-summary.rb`)
 
 1. Strips the format suffix via `delete_suffix("-ai-summary")` — **not** a last-hyphen split, because the format name itself contains a hyphen
 2. Converts `ai-summary.md` to PDF with `pandoc --pdf-engine=xelatex`
-3. **Renames on publish**: `transcript_diarized.vtt` → `transcription.vtt`, `transcript_diarized.json` → `transcription.json`; per-provider `transcript_diarized_<name>.json` → `transcription_<name>.json`
+3. **Renames on publish**: `transcript_diarized.vtt` → `transcription.vtt`, `transcript_diarized.json` → `transcription.json`; per-provider `transcript_diarized_<name>.json` → `transcription_<name>.json`; `summary.json` is published as is
 4. Updates `metadata.xml` with `state="published"`, playback link, duration, and a `<url>` entry per published transcription file
 5. Cleans up process/publish staging dirs; writes `.done`/`.fail` to `recording/status/published/`
 
 ## Transcription System
 
-`transcribe_audio.rb` exits early if `transcription.json` already exists (delete it to re-run). `transcriber_path` accepts a string or array; each provider runs over all audio tracks and writes `transcription_<name>.json`. The **first** provider's merged output is also written as the canonical `transcription.json` consumed by the process stage. When no provider is configured or available, it falls back to the bundled `whisper_cpp.rb` (binary/model auto-located; override with `WHISPER_BINARY`/`WHISPER_MODEL`).
+`transcribe_audio.rb` exits early if `transcription.json` already exists (delete it to re-run). A track that fails all retries is kept in the output with `"failed": true` and `duration_ms`; the process stage turns these into gaps (`TranscriptExtractor.gaps`), sent to the summary as a `GAPS` section and shown as a notice above the transcript. `transcriber_path` accepts a string or array; each provider runs over all audio tracks and writes `transcription_<name>.json`. The **first** provider's merged output is also written as the canonical `transcription.json` consumed by the process stage. When no provider is configured or available, it falls back to the bundled `whisper_cpp.rb` (binary/model auto-located; override with `WHISPER_BINARY`/`WHISPER_MODEL`).
 
 Every provider script implements the same CLI contract:
 ```
@@ -118,7 +120,7 @@ Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` r
 - Process script receives `<meeting_id>`; publish script receives `<meeting_id>-ai-summary`
 - Status files: `recording/status/processed/<meeting_id>-ai-summary.done`, `recording/status/published/<meeting_id>-ai-summary.done|.fail`
 - Scripts require the BBB core library `/usr/local/bigbluebutton/core/lib/recordandplayback` (real on a BBB server, shim from `dev/lib/` otherwise)
-- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
+- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp, node + node-vad, and poppler-utils (`pdftoppm`, for `slides.describe_images`); gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
 
 ## Logging
 

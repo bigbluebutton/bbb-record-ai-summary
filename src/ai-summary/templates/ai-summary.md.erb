@@ -33,6 +33,10 @@
 <% if @discussion_timeline && !@discussion_timeline.empty? %>
 ## <%= @strings["heading_discussion"] %>
 
+<% if @transcript_gaps && !@transcript_gaps.empty? -%>
+*<%= @strings.fetch("transcript_gaps_notice", "Part of the audio could not be transcribed:") %> <%= @transcript_gaps.join('; ') %>.*
+
+<% end -%>
 <% @discussion_timeline.each do |item| %>
 <% if item[:type] == :transcript %>
 **[<%= item[:display_time] %>] <%= item[:speaker] %>:** <%= item[:text] %>
@@ -65,6 +69,16 @@
 ## <%= @strings["heading_summary"] %>
 
 <%= @summary %>
+
+---
+
+<% end %>
+<% if @action_items && !@action_items.empty? %>
+## <%= @strings["heading_action_items"] %>
+
+<% @action_items.each do |ai| -%>
+- **<%= ai[:owner] %>:** <%= ai[:label] %><%= ai[:at] ? " (#{ai[:at]})" : '' %>
+<% end -%>
 
 ---
 
