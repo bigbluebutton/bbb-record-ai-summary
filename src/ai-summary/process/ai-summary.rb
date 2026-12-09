@@ -1564,7 +1564,15 @@ module Extractors
       - overview: one short paragraph on the purpose and the main results of the meeting.
       - topics: the main topics in the order they came up, each with a short title and a
         summary paragraph. Merge repeated mentions of the same topic.
-      - decisions: only what the participants clearly decided.
+      - Keep the specifics the data gives: amounts, quantities, dates, deadlines, durations,
+        vote results, and the terms of what was agreed. When a topic goes through a list of
+        items (rules, a budget, an agenda), name each item that was changed and how, in a
+        few words. Prefer these facts to general descriptions, and do not repeat them
+        across fields.
+      - decisions: only what the participants clearly decided, each with its terms (value,
+        duration, deadline, condition, vote result) as the data states them, and each once.
+        When the meeting approves a document or a list with changes, each change is its own
+        decision.
       - action_items: tasks someone agreed to do. Set owner only to a name the data states as
         responsible, and due only to a deadline the data states. Never invent an owner or a
         due date: leave the field out instead.
