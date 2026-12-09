@@ -1414,6 +1414,30 @@ def render_html_template(template_path, data)
   erb.result(binding)
 end
 
+# Language names a provider or an operator may give in place of an ISO 639-1 code.
+LANGUAGE_NAME_CODES = {
+  'english' => 'en', 'portuguese' => 'pt', 'portugues' => 'pt', 'português' => 'pt',
+  'french' => 'fr', 'francais' => 'fr', 'français' => 'fr'
+}.freeze
+
+# Locale of the headings and labels of the generated documents. An explicit
+# `locale:` wins. With `locale: auto` (or none) the documents follow the
+# language the summary is written in: llm.language when set, else the language
+# detected by the transcription, so a Portuguese meeting does not get English
+# headings over a Portuguese summary. Codes without a locale file fall back to en.
+def resolve_locale_code(format_props, transcript_language, playback_dir)
+  configured = format_props.fetch('locale', 'auto').to_s.strip.downcase
+  candidate = if configured.empty? || configured == 'auto'
+                llm_language = (format_props['llm'] || {})['language'].to_s.strip
+                llm_language.empty? ? transcript_language.to_s : llm_language
+              else
+                configured
+              end
+  candidate = candidate.strip.downcase
+  code = LANGUAGE_NAME_CODES[candidate] || candidate.split(/[-_]/).first.to_s
+  File.exist?("#{playback_dir}/locales/#{code}.json") ? code : 'en'
+end
+
 def extract_meta_prompt_addition(raw_archive_dir)
   meeting_metadata = BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml")
   meeting_metadata['bbb-ai-summary-prompt-addition'].to_s
@@ -1582,7 +1606,7 @@ unless FileTest.directory?(target_dir)
     grouped_transcript_cues = group_transcript_cues(transcript_cues, gap_ms: transcript_group_gap_ms)
 
     # Load locale strings (falls back to English if locale file not found)
-    locale_code = format_props.fetch('locale', 'en')
+    locale_code = resolve_locale_code(format_props, transcript_language, playback_dir)
     locale_file = "#{playback_dir}/locales/#{locale_code}.json"
     locale_file = "#{playback_dir}/locales/en.json" unless File.exist?(locale_file)
     locale_strings = File.exist?(locale_file) ? JSON.parse(File.read(locale_file)) : {}
