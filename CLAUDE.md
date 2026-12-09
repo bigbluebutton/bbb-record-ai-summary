@@ -73,7 +73,8 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
-| `SummaryExtractor` | LLM summary from notes + transcript; accepts `prompt_addition:` |
+| `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
+| `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
 | `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
 
@@ -81,13 +82,13 @@ All extractors are defined **inline in this file** under the `Extractors` module
 
 **Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb`, `ai-summary.html.erb`, `ai-summary.json.erb`. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
 
-**Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
+**Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `summary.json` (structured mode), `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
 
 ## Publish Stage (`src/ai-summary/publish/ai-summary.rb`)
 
 1. Strips the format suffix via `delete_suffix("-ai-summary")` — **not** a last-hyphen split, because the format name itself contains a hyphen
 2. Converts `ai-summary.md` to PDF with `pandoc --pdf-engine=xelatex`
-3. **Renames on publish**: `transcript_diarized.vtt` → `transcription.vtt`, `transcript_diarized.json` → `transcription.json`; per-provider `transcript_diarized_<name>.json` → `transcription_<name>.json`
+3. **Renames on publish**: `transcript_diarized.vtt` → `transcription.vtt`, `transcript_diarized.json` → `transcription.json`; per-provider `transcript_diarized_<name>.json` → `transcription_<name>.json`; `summary.json` is published as is
 4. Updates `metadata.xml` with `state="published"`, playback link, duration, and a `<url>` entry per published transcription file
 5. Cleans up process/publish staging dirs; writes `.done`/`.fail` to `recording/status/published/`
 
