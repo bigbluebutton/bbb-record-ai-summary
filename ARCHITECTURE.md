@@ -194,7 +194,7 @@ The BBB framework appends `-<format>` to the meeting ID when invoking publish sc
 **Steps:**
 1. Early exit if not invoked with the `-ai-summary` suffix
 2. Early exit if `$publish_dir/<meeting_id>/` already exists (idempotent)
-3. If the process step left a `no-content` marker (nothing to summarize), write `.done` without publishing a playback and exit 0
+3. If the process step left a `no-content` marker (nothing to summarize, or ai-summary switched off for the meeting; the marker's `reason=` line says which), write `.done` without publishing a playback and exit 0
 4. Convert `ai-summary.md` → `ai-summary.pdf` via `pandoc --pdf-engine=pdflatex`; fall back to original PDF on failure
 5. Copy all `transcript_diarized_<provider>.json` files from process dir as `transcription_<provider>.json`
 6. Copy `metadata.xml` from process dir; update with `state="published"`, playback link, duration, and a `<url>` entry for each provider transcription file

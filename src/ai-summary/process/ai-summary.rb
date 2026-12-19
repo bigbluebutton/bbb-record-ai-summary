@@ -1414,6 +1414,25 @@ def render_html_template(template_path, data)
   erb.result(binding)
 end
 
+# Whether this meeting gets an ai-summary: the bbb-ai-summary-enabled meeting
+# metadata (meta_bbb-ai-summary-enabled=true|false on create) when present,
+# else the enabled_by_default setting. The same rule runs in the
+# post_archive transcription hook, so a meeting switched off costs nothing.
+AI_SUMMARY_ENABLED_META = 'bbb-ai-summary-enabled'.freeze
+
+def ai_summary_enabled?(meeting_metadata, format_props, logger)
+  default = format_props.fetch('enabled_by_default', true) != false
+  value = meeting_metadata[AI_SUMMARY_ENABLED_META].to_s.strip.downcase
+  case value
+  when '' then default
+  when 'true', '1', 'yes', 'on' then true
+  when 'false', '0', 'no', 'off' then false
+  else
+    logger.warn("Ignoring #{AI_SUMMARY_ENABLED_META}=#{value.inspect} (expected true or false); enabled_by_default=#{default}")
+    default
+  end
+end
+
 def extract_meta_prompt_addition(raw_archive_dir)
   meeting_metadata = BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml")
   meeting_metadata['bbb-ai-summary-prompt-addition'].to_s
@@ -1546,8 +1565,22 @@ unless FileTest.directory?(target_dir)
   BigBlueButton.logger.warn("Removed stale process dir from a previous incomplete run: #{target_dir}") if stale_process_dir
   FileUtils.mkdir_p target_dir
   prompt_addition = extract_meta_prompt_addition(raw_archive_dir)
+  skip_reason = 'no_content'
 
   begin
+    # Switched off for this meeting: mark it processed with the marker that
+    # tells the publish step to create no playback, like a recording with
+    # nothing to summarize.
+    unless ai_summary_enabled?(BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml"),
+                               format_props, BigBlueButton.logger)
+      skip_reason = 'disabled'
+      BigBlueButton.logger.info("ai-summary is switched off for #{meeting_id} (#{AI_SUMMARY_ENABLED_META} or " \
+                                "enabled_by_default). Marking it as processed without an ai-summary playback.")
+      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "reason=disabled\nai-summary switched off for #{meeting_id}\n")
+      File.write(done_file, "Processed #{meeting_id} (ai-summary switched off)")
+      exit 0
+    end
+
 
     # Load events.xml for metadata and extraction
     events_doc = File.open("#{raw_archive_dir}/events.xml") { |f| Nokogiri::XML(f) }
@@ -1623,7 +1656,7 @@ unless FileTest.directory?(target_dir)
     unless has_any_content
       BigBlueButton.logger.info("Nothing to publish for #{meeting_id}: no transcript, notes, polls, or chat. " \
                                 "Marking it as processed without an ai-summary playback.")
-      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "No transcript, notes, polls, or chat for #{meeting_id}\n")
+      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "reason=no_content\nNo transcript, notes, polls, or chat for #{meeting_id}\n")
       File.write(done_file, "Processed #{meeting_id} (nothing to publish)")
       exit 0
     end
@@ -1821,13 +1854,13 @@ unless FileTest.directory?(target_dir)
     File.write(done_file, "Processed #{meeting_id}")
 
   rescue SystemExit => e
-    # A deliberate exit — the "nothing to publish" bail-out above is the only one
-    # in this block — is not a crash, and `rescue Exception` below would report it
+    # A deliberate exit (the "switched off" and "nothing to publish" bail-outs
+    # above are the only ones in this block) is not a crash, and `rescue Exception` below would report it
     # as error_class=SystemExit with a backtrace. Still emit a line: a run with no
     # metrics line at all is indistinguishable from the process being killed.
     emit_ai_summary_metrics(BigBlueButton.logger,
                             stage: 'process', meeting_id: meeting_id, run_id: ai_summary_run_id,
-                            outcome: e.success? ? 'skipped' : 'failed', reason: 'no_content',
+                            outcome: e.success? ? 'skipped' : 'failed', reason: skip_reason,
                             script_ms: ai_summary_monotonic_ms - process_started_ms)
     raise
   rescue Exception => e

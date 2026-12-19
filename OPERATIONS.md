@@ -27,6 +27,22 @@ Each provider runs independently over all audio tracks. The **first provider** i
 
 To revert to a single provider or the local whisper.cpp fallback, set `transcriber_path: "disabled"` or remove the key.
 
+### Switching ai-summary on or off per meeting
+
+A front end decides per meeting with a `/create` parameter:
+
+```
+meta_bbb-ai-summary-enabled=false
+```
+
+`false` (or `0`, `no`, `off`) means the recording is not transcribed and gets no ai-summary playback; `true` (or `1`, `yes`, `on`) means it is processed. Without the parameter, `enabled_by_default` in `ai-summary.yml` decides (default `true`). To make ai-summary opt-in, set it to `false` in `/etc/bigbluebutton/ai-summary.yml`:
+
+```yaml
+enabled_by_default: false
+```
+
+The decision is made before transcription, so a meeting switched off costs no transcription or LLM calls. Its process and publish steps still finish with a `.done` status and no playback (`outcome=skipped reason=disabled`), so the other formats and the raw-file cleanup are unaffected. The parameter is meeting metadata, visible to anyone who can read the recording's metadata; it carries no personal data.
+
 ### Per-meeting prompt customization
 
 Append a custom instruction to the LLM system prompt via the BBB `/create` API:
@@ -163,7 +179,7 @@ AI_SUMMARY_METRICS v=1 stage=pipeline meeting_id=… run_id=1786670563-31415 out
 |---|---|---|
 | `ok` | Produced everything | 0 |
 | `degraded` | Ran to completion and the recording published, but something inside was lost — an LLM call failed, the PDF did not convert, or some audio tracks did not transcribe. The neighbouring fields (`llm_failed_calls`, `pdf_ms`, `tracks_failed`) say which | 0 |
-| `skipped` | Nothing to summarize (no transcript, notes, polls or chat): the recording is marked done and published without an ai-summary playback. Logged with `reason=no_content` | 0 |
+| `skipped` | Nothing to summarize (no transcript, notes, polls or chat): the recording is marked done and published without an ai-summary playback. Logged with `reason=no_content`. Also used when ai-summary is switched off for the meeting (`reason=disabled`, see above); the transcription stage then logs `stage=transcription outcome=skipped reason=disabled` | 0 |
 | `failed` | Produced nothing; the script raised and the pipeline should retry | 1 |
 
 So one grep finds every run worth looking at:
