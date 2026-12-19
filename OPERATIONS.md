@@ -53,6 +53,17 @@ meta_bbb-ai-summary-prompt-addition=Focus especially on technical decisions
 
 The phrase is appended for both summary and action items generation. If empty or absent, the default prompt is used unchanged.
 
+### Summary language
+
+By default (`llm.language: auto`) the summary is written in the language of the meeting: the language the transcription detected, or, when it reported none, whatever language the LLM finds in the transcript. With `locale: auto` the headings of the page follow the same language when a locale file exists for it (`en`, `fr`, `pt`), and are English otherwise.
+
+On a server where every meeting is held in one language, fix it in `/etc/bigbluebutton/ai-summary.yml`, so that a wrong guess on a short or noisy recording cannot change it:
+
+```yaml
+llm:
+  language: fr
+```
+
 ## Reprocessing
 
 ### Reprocess a recording

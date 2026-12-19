@@ -115,6 +115,13 @@ module LLMClient
       full_config['llm'] || { 'provider' => 'disabled' }
     end
 
+    # The language an operator fixed with llm.language, or '' when it is not
+    # set or set to 'auto'. +llm_config+ is the llm: section of ai-summary.yml.
+    def self.configured_language(llm_config)
+      value = (llm_config || {})['language'].to_s.strip
+      value.casecmp?('auto') ? '' : value
+    end
+
     def self.create(logger, language: nil, prompt_addition: nil)
       llm_config_path = get_config_path(logger)
 
@@ -123,8 +130,9 @@ module LLMClient
       Base.configured_provider = provider
       logger.info("LLM provider: #{provider}")
 
-      # llm.yml 'language' overrides the transcription-detected language
-      config_language = config['language'].to_s.strip
+      # llm.language overrides the transcription-detected language, unless it
+      # is 'auto' (or empty), which means: follow the meeting.
+      config_language = Base.configured_language(config)
       effective_language = config_language.empty? ? language : config_language
       effective_language = nil if effective_language.to_s.empty?
 

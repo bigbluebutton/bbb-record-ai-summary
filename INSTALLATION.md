@@ -54,7 +54,7 @@ llm:
 
 - Language (optional)
 
-    If the meeting will be conducted in a specific language, you can explicitly set it instead of relying on automatic detection.
+    By default (`language: auto`) the summary is written in the language of the meeting. If every meeting on the server is held in the same language, set it explicitly so a wrong guess on a short or noisy recording cannot change it.
 Provide the value using an ISO 639-1 language code:
 
 ```yaml

@@ -14,8 +14,8 @@ include_chat_in_discussion: true
 transcript_group_gap_seconds: 1
 # Locale for the headings and labels of the generated documents (ISO 639-1
 # code: 'en', 'fr', 'pt'), or 'auto' to follow the language of the summary:
-# llm.language when set, else the language the transcription detected. Falls
-# back to 'en' when there is no locale file for the language.
+# llm.language when it names a language, else the language the transcription
+# detected. Falls back to 'en' when there is no locale file for the language.
 locale: 'auto'
 
 # Whether meetings get an ai-summary (transcription, summary, playback) when
@@ -77,10 +77,15 @@ llm:
     # context_tokens: 32000
     temperature: 0.7
 
-  # Force the summary output language (ISO 639-1 code, e.g. 'en', 'fr', 'es').
-  # When set, an instruction is appended to the system prompt overriding the language.
-  # When omitted, the system prompt instructs the LLM to detect the language automatically.
-  language: 'en'
+  # Language the summary is written in:
+  #   'auto' (default): the language of the meeting. The language the
+  #     transcription detected is used when there is one; otherwise the LLM is
+  #     told to write in the language of the transcript.
+  #   an ISO 639-1 code ('en', 'fr', 'es', ...): always that language. Set this
+  #     on a server where every meeting is held in the same language, so a
+  #     wrong guess on a short or noisy recording cannot change it.
+  # With locale: 'auto' (above) the headings of the page follow the same choice.
+  language: 'auto'
 
   # How the summary is produced:
   #   structured (default): one call returns the summary as JSON (overview,
