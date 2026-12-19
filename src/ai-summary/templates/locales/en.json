@@ -43,7 +43,6 @@
   "vote_plural": "votes",
 
   "show_chat_messages": "Show chat messages",
-  "group_cues": "Group cues",
   "expand_collapse": "Expand / Collapse",
   "timestamps_note": "Timestamps relative to recording start.",
   "transcript_unavailable": "Transcript not available for this recording.",

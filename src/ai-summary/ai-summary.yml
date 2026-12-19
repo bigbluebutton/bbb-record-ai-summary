@@ -10,7 +10,8 @@ format: html
 whisper_threads: 4
 include_chat_in_discussion: true
 # Maximum gap (in seconds) between two consecutive cues from the same speaker
-# before they are treated as separate speech blocks in the HTML display.
+# before they are written as separate paragraphs in the markdown and PDF
+# documents. The HTML page always shows one row per cue, with its own time.
 transcript_group_gap_seconds: 1
 # Locale for the headings and labels of the generated documents (ISO 639-1
 # code: 'en', 'fr', 'pt'), or 'auto' to follow the language of the summary:
