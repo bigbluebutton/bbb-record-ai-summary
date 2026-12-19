@@ -259,7 +259,7 @@ Both templates are ERB. The process script resolves the path from `playback_dir`
 - Collapsible transcript via `<details>`
 - Color-coded action item pills (`ok` = green, `warn` = orange)
 - Print-optimized CSS
-- JavaScript for print, transcript toggle, smooth scroll
+- JavaScript for print, theme toggle (remembered under the `bbb-ai-summary:theme` storage key) and transcript toggle; in-page links are plain anchors with CSS smooth scrolling
 
 ---
 
