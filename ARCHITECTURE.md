@@ -153,7 +153,7 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 **`TranscriptExtractor`**
 - Reads `transcription.json` (canonical first-provider output); logs the `"provider"` field if present
 - Builds speaker-to-audio-file mapping from `AudioTrackPublishedEvent` in `events.xml`
-- Uses `BigBlueButton::Events.first_event_timestamp(events_doc)` for the recording start time
+- Takes the recording start from the first recording-on `RecordStatusEvent`, else `BigBlueButton::Events.first_event_timestamp(events_doc)`. All offsets (transcript, chat, talking cues) are differences between events' `timestamp` attributes, which are monotonic; `timestampUTC` is wall-clock time and is not used for offsets
 - Converts absolute UTC timestamps to recording-relative offsets for WebVTT
 - Segment-to-cue merging is handled by `build_segments_from_tracks` (private) and `create_transcription_cues`, splitting when:
   - Speaker changes

@@ -385,55 +385,56 @@ module TranscriptionUtils
   # ---------------------------------------------------------------------------
 
   # SFU/LiveKit: cues from AudioTrackPublishedEvent + ParticipantTalkingEvent for
-  # the specific user who owns the audio track. Timestamps from timestampUTC child
-  # element (nanosecond or millisecond precision depending on BBB version — offsets
-  # are computed as differences so the unit cancels out).
+  # the specific user who owns the audio track. Offsets are differences between
+  # the events' `timestamp` attributes: that clock is monotonic, where the
+  # timestampUTC child is wall-clock time and jumps when the server's clock is
+  # corrected.
   def self.extract_talking_cues_livekit(events_doc, audio_file)
     audio_basename  = File.basename(audio_file)
     cues            = []
     inside_track    = false
-    audio_start_utc = nil
+    audio_start_ts = nil
     user_id         = nil
-    cue_start_utc   = nil
+    cue_start_ts   = nil
 
     events_doc.xpath('//event').each do |ev|
       case ev['eventname']
       when 'AudioTrackPublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
         inside_track    = true
-        audio_start_utc = ev.at_xpath('timestampUTC')&.text.to_i
+        audio_start_ts = ev['timestamp'].to_i
         user_id         = ev.at_xpath('userId')&.text
 
       when 'AudioTrackUnpublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        if cue_start_utc
-          cues << { 'from' => cue_start_utc - audio_start_utc,
-                    'to'   => ev.at_xpath('timestampUTC')&.text.to_i - audio_start_utc,
+        if cue_start_ts
+          cues << { 'from' => cue_start_ts - audio_start_ts,
+                    'to'   => ev['timestamp'].to_i - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
         inside_track = false
 
       when 'ParticipantTalkingEvent'
         next unless inside_track && ev.at_xpath('participant')&.text == user_id
-        ts      = ev.at_xpath('timestampUTC')&.text.to_i
+        ts      = ev['timestamp'].to_i
         talking = ev.at_xpath('talking')&.text == 'true'
         if talking
-          cue_start_utc ||= ts
-        elsif cue_start_utc
-          cues << { 'from' => cue_start_utc - audio_start_utc, 'to' => ts - audio_start_utc,
+          cue_start_ts ||= ts
+        elsif cue_start_ts
+          cues << { 'from' => cue_start_ts - audio_start_ts, 'to' => ts - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
 
       when 'ParticipantMutedEvent'
         next unless inside_track && ev.at_xpath('participant')&.text == user_id
         next unless ev.at_xpath('muted')&.text == 'true'
-        if cue_start_utc
-          ts = ev.at_xpath('timestampUTC')&.text.to_i
-          cues << { 'from' => cue_start_utc - audio_start_utc, 'to' => ts - audio_start_utc,
+        if cue_start_ts
+          ts = ev['timestamp'].to_i
+          cues << { 'from' => cue_start_ts - audio_start_ts, 'to' => ts - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
       end
     end
@@ -555,22 +556,22 @@ module TranscriptionUtils
   def self.extract_floor_cues_livekit(events_doc, audio_file)
     audio_basename  = File.basename(audio_file)
     cues            = []
-    audio_start_utc = nil
-    floor_start_utc = nil
+    audio_start_ts = nil
+    floor_start_ts = nil
 
     events_doc.xpath('//event').each do |ev|
       case ev['eventname']
       when 'AudioTrackPublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        audio_start_utc = ev.at_xpath('timestampUTC')&.text.to_i
-        floor_start_utc = audio_start_utc
+        audio_start_ts = ev['timestamp'].to_i
+        floor_start_ts = audio_start_ts
 
       when 'AudioTrackUnpublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        if floor_start_utc && audio_start_utc
-          cues << { 'from' => floor_start_utc - audio_start_utc,
-                    'to'   => ev.at_xpath('timestampUTC')&.text.to_i - audio_start_utc }
-          floor_start_utc = nil
+        if floor_start_ts && audio_start_ts
+          cues << { 'from' => floor_start_ts - audio_start_ts,
+                    'to'   => ev['timestamp'].to_i - audio_start_ts }
+          floor_start_ts = nil
         end
       end
     end
