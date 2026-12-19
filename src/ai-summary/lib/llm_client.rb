@@ -1,5 +1,6 @@
 # LLM Client abstraction for multiple providers
 require 'yaml'
+require_relative 'config'
 require 'json'
 require 'net/http'
 
@@ -68,51 +69,24 @@ module LLMClient
     OPEN_TIMEOUT    = 15
     READ_TIMEOUT    = 180
 
-    def self.get_config_path(logger)
-      bbb_core = '/usr/local/bigbluebutton/core'
-      config_path = if __dir__.start_with?(bbb_core)
-        "#{bbb_core}/scripts/ai-summary.yml"
-      else
-        # Dev mode: look for config relative to project root
-        dev_config = File.expand_path('../../../src/ai-summary.yml', __dir__)
-        dev_config = File.expand_path('../../../src/ai-summary/ai-summary.yml', __dir__) unless File.exist?(dev_config)
-        dev_config
+    # Loads the llm: section of ai-summary.yml (with the operator's override).
+    # Summarization is disabled when ai-summary.yml is not installed.
+    def self.load_llm_config(logger)
+      config_path = AiSummaryConfig.format_config_path
+      if config_path.nil?
+        logger.warn('ai-summary.yml not found, skipping summarization')
+        return { 'provider' => 'disabled' }
       end
 
-      unless File.exist?(config_path)
-        logger.warn("ai-summary.yml not found at #{config_path}, skipping summarization")
-        return nil
-      end
-      config_path
-    end
-
-    # Recursively merges +override+ into +base+, combining nested hashes
-    # key-by-key so that only the keys present in +override+ are changed.
-    def self.deep_merge_hashes(base, override)
-      base.merge(override) do |_key, base_val, override_val|
-        if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-          deep_merge_hashes(base_val, override_val)
-        else
-          override_val
-        end
-      end
-    end
-
-    # Loads the llm: section from ai-summary.yml
-    def self.load_llm_config(config_path, logger)
-      full_config = YAML.load_file(config_path)
-
-      override_path = '/etc/bigbluebutton/ai-summary.yml'
-      if File.exist?(override_path)
-        override = YAML.safe_load(File.read(override_path)) || {}
-        full_config = deep_merge_hashes(full_config, override)
-        logger.info("Applied config override from #{override_path}")
+      override = AiSummaryConfig.format_override
+      unless override.empty?
+        logger.info("Applied config override from #{AiSummaryConfig::FORMAT_OVERRIDE_PATH}")
         # Remembered so the structured summary can keep honoring an operator's
         # own system_prompt (see Base#operator_summary_guidance).
         Base.system_prompt_overridden = override['llm'].is_a?(Hash) && override['llm'].key?('system_prompt')
       end
 
-      full_config['llm'] || { 'provider' => 'disabled' }
+      AiSummaryConfig.format_config['llm'] || { 'provider' => 'disabled' }
     end
 
     # The language an operator fixed with llm.language, or '' when it is not
@@ -123,9 +97,7 @@ module LLMClient
     end
 
     def self.create(logger, language: nil, prompt_addition: nil)
-      llm_config_path = get_config_path(logger)
-
-      config = load_llm_config(llm_config_path, logger)
+      config = load_llm_config(logger)
       provider = config['provider']
       Base.configured_provider = provider
       logger.info("LLM provider: #{provider}")

@@ -51,7 +51,7 @@ See ARCHITECTURE.md for the wiring into `/etc/bigbluebutton/recording/recording.
 
 ## Configuration
 
-There are exactly **two** config files, both tracked in git with safe defaults, both supporting **deep-merged** operator overrides in `/etc/bigbluebutton/` (only keys present in the override change; nested sections not mentioned are preserved):
+All scripts load configuration through `AiSummaryConfig` (`src/ai-summary/lib/config.rb`). There are exactly **two** config files, both tracked in git with safe defaults, both supporting **deep-merged** operator overrides in `/etc/bigbluebutton/` (only keys present in the override change; nested sections not mentioned are preserved):
 
 | Config | Override | Contents |
 |---|---|---|
@@ -112,7 +112,7 @@ Providers in `src/scripts/transcription/`:
 
 Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` returns `ClaudeClient`, `OpenAIClient`, `AlbertClient`, or `DisabledClient` (no-op) based on `llm.provider`. `prompt_addition` is appended to the system prompt and is sourced from the `bbb-ai-summary-prompt-addition` meeting metadata key. The `bbb-ai-summary-enabled` meeting metadata key (else the root `enabled_by_default`) switches the whole pipeline on or off per meeting: `transcribe_audio.rb` skips transcription and the process stage writes the `no-content` marker with `reason=disabled`. `llm.language` forces the summary output language; `auto` (the shipped default) or unset means the language of the meeting (transcription-detected, else left to the LLM).
 
-**Production-only**: the client raises when `__dir__` is outside `/usr/local/bigbluebutton/core` — the dev harness satisfies this by symlinking `llm_client.rb` under the BBB core tree.
+**Config loading** is shared: `src/ai-summary/lib/config.rb` (`AiSummaryConfig`, installed next to `llm_client.rb`) is the only place that merges the `/etc` overrides (`format_config`, `transcription_config`) and looks up `log_dir` / `recording_dir`. It finds the shipped files relative to itself, installed layout first and source layout second, so no script checks whether it runs in production.
 
 ## Key Implementation Details
 

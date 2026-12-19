@@ -339,6 +339,7 @@ audio/*.webm ──┐               │  │  │  ├── NotesExtractor
 | `process/ai-summary.rb` | `src/ai-summary/process/` | `.../scripts/process/` |
 | `publish/ai-summary.rb` | `src/ai-summary/publish/` | `.../scripts/publish/` |
 | `llm_client.rb` | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
+| `config.rb` (shared config loading) | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
 | `ai-summary.md.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.html.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.yml` | `src/ai-summary/` | `.../scripts/ai-summary.yml` |

@@ -171,18 +171,7 @@ die "Events XML not found: #{events_xml}" unless File.exist?(events_xml)
 # meeting_id is derived from the events.xml path: <recording_dir>/raw/<meeting_id>/events.xml
 meeting_id = File.basename(File.dirname(File.expand_path(events_xml)))
 
-BBB_LIB_TRANSCRIPTION_DIR = '/usr/local/bigbluebutton/core/lib/transcription'.freeze
-BBB_SCRIPTS_DIR           = '/usr/local/bigbluebutton/core/scripts'.freeze
-bbb_props_path            = "#{BBB_SCRIPTS_DIR}/bigbluebutton.yml"
-
-log_dir = if File.expand_path(__dir__) == BBB_LIB_TRANSCRIPTION_DIR && File.exist?(bbb_props_path)
-  bbb_props = YAML.safe_load(File.read(bbb_props_path)) || {}
-  bbb_props['log_dir'] || '/var/log/bigbluebutton'
-else
-  dev_cfg_path = File.expand_path('../../config/bigbluebutton.yml', __dir__)
-  dev_cfg = File.exist?(dev_cfg_path) ? (YAML.safe_load(File.read(dev_cfg_path)) || {}) : {}
-  dev_cfg['log_dir'] || File.expand_path('../../../logs', __dir__)
-end
+log_dir = AiSummaryConfig.log_dir
 
 FileUtils.mkdir_p(log_dir)
 $stdout.sync = true
@@ -191,43 +180,11 @@ $logger.level = Logger::INFO
 
 # Config
 
-# Recursively merges +override+ into +base+, combining nested hashes key-by-key
-# so that only the keys present in +override+ are changed.
-def deep_merge_hashes(base, override)
-  base.merge(override) do |_key, base_val, override_val|
-    if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-      deep_merge_hashes(base_val, override_val)
-    else
-      override_val
-    end
-  end
+config = AiSummaryConfig.transcription_config
+info "Loaded config from #{AiSummaryConfig.transcription_config_path}" if File.exist?(AiSummaryConfig.transcription_config_path.to_s)
+if File.exist?(AiSummaryConfig::TRANSCRIPTION_OVERRIDE_PATH)
+  info "Applied config override from #{AiSummaryConfig::TRANSCRIPTION_OVERRIDE_PATH}"
 end
-
-# Loads transcription.yml from the first existing path in +yml_paths+ and
-def load_transcription_config(yml_paths)
-  config   = {}
-  yml_path = yml_paths.find { |p| File.exist?(p) }
-  if yml_path
-    config = YAML.safe_load(File.read(yml_path)) rescue {}
-    info "Loaded config from #{yml_path}"
-  end
-
-  override_path = '/etc/bigbluebutton/post-archive-transcription.yml'
-  if File.exist?(override_path)
-    override = YAML.safe_load(File.read(override_path)) rescue {}
-    config = deep_merge_hashes(config, override)
-    info "Applied config override from #{override_path}"
-  end
-
-  config
-end
-
-TRANSCRIPTION_YML_PATHS = [
-  '/usr/local/bigbluebutton/core/lib/transcription/transcription.yml',
-  File.expand_path('transcription.yml', __dir__),
-].freeze
-
-config = load_transcription_config(TRANSCRIPTION_YML_PATHS)
 
 albert_cfg = config['albert'] || {}
 vad_cfg    = config['vad']    || {}
