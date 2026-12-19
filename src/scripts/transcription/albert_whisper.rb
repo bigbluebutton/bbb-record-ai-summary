@@ -192,7 +192,7 @@ log_dir = if File.expand_path(__dir__) == BBB_LIB_TRANSCRIPTION_DIR && File.exis
 else
   dev_cfg_path = File.expand_path('../../config/bigbluebutton.yml', __dir__)
   dev_cfg = File.exist?(dev_cfg_path) ? (YAML.safe_load(File.read(dev_cfg_path)) || {}) : {}
-  dev_cfg['log_dir'] || '/tmp'
+  dev_cfg['log_dir'] || File.expand_path('../../../logs', __dir__)
 end
 
 FileUtils.mkdir_p(log_dir)
@@ -271,7 +271,8 @@ livekit = ENV.fetch('BBB_AUDIO_BACKEND', 'livekit') != 'freeswitch'
 result = TranscriptionUtils.prepare_audio_chunks(audio_file, events_xml,
                                                  livekit:      livekit,
                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS,
-                                                 vad:          vad_opts)
+                                                 vad:          vad_opts,
+                                                 work_dir:     TranscriptionUtils.default_work_dir(output_json))
 die "Audio conversion failed — ffmpeg is required for non-mp3/wav files." if result.nil?
 
 info "Audio: #{File.basename(audio_file)} (#{(File.size(result[:work_file]) / 1024.0).round(1)} KB)"
