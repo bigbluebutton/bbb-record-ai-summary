@@ -136,7 +136,21 @@ process/ai-summary/<meeting_id>/
 
 #### Extractor Module
 
-All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
+The extractors are under `module Extractors`, one file each in `src/ai-summary/lib/extractors/`. `process/ai-summary.rb` holds the stage only; what it calls is in `src/ai-summary/lib/`:
+
+| File under `src/ai-summary/lib/` | Contents |
+|---|---|
+| `config.rb` | `AiSummaryConfig`: config files, `/etc` overrides, directories |
+| `llm_client.rb` | `LLMClient`: provider clients |
+| `metrics.rb` | `AI_SUMMARY_METRICS` line helpers, shared by all three stages |
+| `error_reporting.rb` | `emit_ai_summary_error` (`AI_SUMMARY_ERROR` line) |
+| `enablement.rb` | `ai_summary_enabled?`, the one rule for whether a meeting gets a summary |
+| `webvtt_parser.rb`, `markdown_converter.rb`, `text_helpers.rb` | parsing and text helpers |
+| `templates.rb` | ERB rendering, the `h`/`asset`/`icon` helpers, locale choice |
+| `docs_blocks_builder.rb` | `DocsBlocksBuilder` (`ai-summary.json`) |
+| `meeting_metadata.rb` | meeting metadata in and `metadata.xml` out |
+| `extractors/*.rb` (all loaded by `extractors.rb`) | one file per extractor, under `module Extractors` |
+
 
 **`AttendeesExtractor`**
 - XPath: `//event[@eventname='ParticipantJoinEvent']/name`
@@ -263,7 +277,7 @@ Both templates are ERB. The process script resolves the path from `playback_dir`
 
 The template holds markup only. Its stylesheet (`assets/ai-summary.css`), script (`assets/ai-summary.js`) and icons (`assets/icons/*.svg`, sources and licences in `assets/icons/README.md`) are separate files, inlined by the `asset` and `icon` helpers when the page is rendered, so the published `ai-summary.html` is still a single file that requests nothing else. Values the script needs from Ruby (`I18N`, `ICONS`, `CUES`, `CHAT`, `COPY_DATA`) are defined in a small data-only inline script.
 
-**`ai-summary.json`** is not rendered from a template: `DocsBlocksBuilder` in the process script builds the BlockNote blocks (the format La Suite Docs imports), mirroring the sections of the markdown report.
+**`ai-summary.json`** is not rendered from a template: `DocsBlocksBuilder` (`lib/docs_blocks_builder.rb`) builds the BlockNote blocks (the format La Suite Docs imports), mirroring the sections of the markdown report.
 
 ---
 
@@ -342,8 +356,7 @@ audio/*.webm ──┐               │  │  │  ├── NotesExtractor
 | `albert_whisper.rb` | `src/scripts/transcription/` | `.../lib/transcription/` |
 | `process/ai-summary.rb` | `src/ai-summary/process/` | `.../scripts/process/` |
 | `publish/ai-summary.rb` | `src/ai-summary/publish/` | `.../scripts/publish/` |
-| `llm_client.rb` | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
-| `config.rb` (shared config loading) | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
+| the format's library: `config.rb`, `llm_client.rb`, `metrics.rb`, `templates.rb`, `extractors/`, ... | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
 | `ai-summary.md.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.html.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.yml` | `src/ai-summary/` | `.../scripts/ai-summary.yml` |

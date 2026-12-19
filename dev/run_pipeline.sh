@@ -134,11 +134,13 @@ setup_bbb_tree() {
   sudo ln -sfn "$SCRIPT_DIR/lib/recordandplayback.rb" "$BBB_LIB/recordandplayback.rb"
   echo "  [shim]    recordandplayback.rb → dev/lib/recordandplayback.rb"
 
-  # LLM client (must be under BBB_CORE so __dir__ passes production check)
-  sudo ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/llm_client.rb" "$BBB_LIB/ai-summary/llm_client.rb"
-  echo "  [symlink] lib/ai-summary/llm_client.rb"
-  sudo ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/config.rb" "$BBB_LIB/ai-summary/config.rb"
-  echo "  [symlink] lib/ai-summary/config.rb"
+  # The format's library (config, LLM client, extractors, rendering, metrics)
+  for f in "$PROJECT_ROOT"/src/ai-summary/lib/*.rb; do
+    sudo ln -sfn "$f" "$BBB_LIB/ai-summary/$(basename "$f")"
+    echo "  [symlink] lib/ai-summary/$(basename "$f")"
+  done
+  sudo ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/extractors" "$BBB_LIB/ai-summary/extractors"
+  echo "  [symlink] lib/ai-summary/extractors/"
 
   # Transcription providers
   for f in openai_whisper.rb albert_whisper.rb transcription_utils.rb; do
@@ -228,13 +230,6 @@ log_dir: $LOG_DIR
 YAML
     echo "  Created $config_bbb_yml"
   fi
-
-  # src/lib/ai-summary/llm_client.rb — process script resolves llm_client.rb
-  # relative to __FILE__ (3 levels up → lib/ai-summary/llm_client.rb)
-  # In dev mode that resolves to src/lib/ai-summary/ so we symlink it
-  mkdir -p "$PROJECT_ROOT/src/lib/ai-summary"
-  ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/llm_client.rb" "$PROJECT_ROOT/src/lib/ai-summary/llm_client.rb"
-  ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/config.rb" "$PROJECT_ROOT/src/lib/ai-summary/config.rb"
 
   # src/ai-summary.yml — read by process script in dev mode
   local ai_yml="$PROJECT_ROOT/src/ai-summary.yml"

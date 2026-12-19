@@ -49,34 +49,16 @@ require 'fileutils'
 require 'logger'
 require 'timeout'
 require 'nokogiri'
-require(%w[../../lib/ai-summary/config.rb ../../ai-summary/lib/config.rb]
-          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
-          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
-
-# --- Metrics ----------------------------------------------------------------
-# See the matching block in ai-summary/process/ai-summary.rb. One self-contained
-# logfmt line per stage, tagged with a run_id, because these per-meeting logs
-# are appended to on every reprocess.
-
-def ai_summary_run_id
-  $ai_summary_run_id ||= "#{(Time.now.utc.to_f * 1000).to_i}-#{Process.pid}"
+# The format's library: installed as <core>/lib/ai-summary; see the note in
+# process/ai-summary.rb on how it is required.
+AI_SUMMARY_LIB = %w[../../lib/ai-summary ../../ai-summary/lib]
+                 .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+                 .find { |path| File.exist?(File.join(path, 'config.rb')) } ||
+                 raise(LoadError, 'ai-summary lib directory not found')
+require File.join(AI_SUMMARY_LIB, 'config.rb')
+%w[metrics enablement].each do |name|
+  require File.realpath(File.join(AI_SUMMARY_LIB, "#{name}.rb"))
 end
-
-def ai_summary_monotonic_ms
-  (Process.clock_gettime(Process::CLOCK_MONOTONIC) * 1000).round
-end
-
-def ai_summary_logfmt(fields)
-  fields.reject { |_k, v| v.nil? || v.to_s.empty? }.map do |key, value|
-    text = value.to_s
-    text.match?(/\A[\w.:+-]+\z/) ? "#{key}=#{text}" : "#{key}=#{text.inspect}"
-  end.join(' ')
-end
-
-def emit_ai_summary_metrics(logger, fields)
-  logger.info("AI_SUMMARY_METRICS v=1 #{ai_summary_logfmt(fields)}")
-end
-# ----------------------------------------------------------------------------
 
 # Spawns a child process and waits for it to finish.
 # If timeout_seconds is given and the process exceeds it, sends SIGTERM and
@@ -125,25 +107,13 @@ def get_normalized_transcriber_paths(raw)
   end
 end
 
-# enabled_by_default from ai-summary.yml (with its /etc override). Defaults to
-# true when the file or the key is missing.
-def ai_summary_enabled_by_default
-  AiSummaryConfig.format_config.fetch('enabled_by_default', true) != false
-end
-
-# Same rule as ai_summary_enabled? in process/ai-summary.rb: the
-# bbb-ai-summary-enabled meeting metadata when present, else
-# enabled_by_default.
+# Whether this meeting gets an ai-summary, by the rule the process stage uses
+# (ai_summary_enabled? in lib/ai-summary/enablement.rb). Without an events.xml
+# there is no meeting metadata to read and enabled_by_default decides.
 def ai_summary_enabled_for?(events_xml)
-  default = ai_summary_enabled_by_default
-  return default unless File.exist?(events_xml)
-
-  value = BigBlueButton::Events.get_meeting_metadata(events_xml)['bbb-ai-summary-enabled'].to_s.strip.downcase
-  case value
-  when 'true', '1', 'yes', 'on' then true
-  when 'false', '0', 'no', 'off' then false
-  else default
-  end
+  format_props = AiSummaryConfig.format_config
+  meeting_metadata = File.exist?(events_xml) ? BigBlueButton::Events.get_meeting_metadata(events_xml) : {}
+  ai_summary_enabled?(meeting_metadata, format_props, BigBlueButton.logger)
 end
 
 # Detects the audio recording backend from events.xml.

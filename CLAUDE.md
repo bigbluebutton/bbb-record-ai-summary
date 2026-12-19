@@ -64,7 +64,24 @@ Scripts read BBB core properties via `BigBlueButton.read_props` (the standard BB
 
 ## Process Stage (`src/ai-summary/process/ai-summary.rb`)
 
-All extractors are defined **inline in this file** under the `Extractors` module — there are no separate extractor files:
+The script holds the stage only: argument parsing, calling the extractors, writing files, status and metrics. Everything it calls lives in `src/ai-summary/lib/` (installed to `/usr/local/bigbluebutton/core/lib/ai-summary/`); each of those files can be required on its own, without running a stage:
+
+| File under `src/ai-summary/lib/` | Contents |
+|---|---|
+| `config.rb` | `AiSummaryConfig`: config files, `/etc` overrides, directories |
+| `llm_client.rb` | `LLMClient`: provider clients |
+| `metrics.rb` | `AI_SUMMARY_METRICS` line helpers, shared by all three stages |
+| `error_reporting.rb` | `emit_ai_summary_error` (`AI_SUMMARY_ERROR` line) |
+| `enablement.rb` | `ai_summary_enabled?`, the one rule for whether a meeting gets a summary |
+| `webvtt_parser.rb`, `markdown_converter.rb`, `text_helpers.rb` | parsing and text helpers |
+| `templates.rb` | ERB rendering, the `h`/`asset`/`icon` helpers, locale choice |
+| `docs_blocks_builder.rb` | `DocsBlocksBuilder` (`ai-summary.json`) |
+| `meeting_metadata.rb` | meeting metadata in and `metadata.xml` out |
+| `extractors/*.rb` (all loaded by `extractors.rb`) | one file per extractor, under `module Extractors` |
+
+The stage scripts find that directory relative to themselves (installed layout first, then the source tree) and require `config.rb` as found and the other files by real path; the library files require each other with `require_relative`. The publish script and `transcribe_audio.rb` use `metrics.rb` (and `enablement.rb`) from the same place.
+
+The extractors, all under the `Extractors` module:
 
 | Extractor | Description |
 |---|---|
@@ -80,7 +97,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 
 `TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), takes the recording start from the first recording-on `RecordStatusEvent` (else `BigBlueButton::Events.first_event_timestamp`), computes every offset from the events' monotonic `timestamp` attribute and never from `timestampUTC`, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
 
-**Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb` and `ai-summary.html.erb`. The HTML template holds markup only: its stylesheet, script and icons are files under `templates/assets/` (`ai-summary.css`, `ai-summary.js`, `icons/*.svg`, sources and licences in `icons/README.md`) that the `asset` and `icon` helpers inline at render time, so the published page stays one file. `ai-summary.json` (BlockNote blocks for La Suite Docs) is built by the `DocsBlocksBuilder` class in the process script, not by a template. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key; `auto` (the default) follows the summary language, `llm.language` when it names a language, or else the transcription-detected language (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
+**Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb` and `ai-summary.html.erb`. The HTML template holds markup only: its stylesheet, script and icons are files under `templates/assets/` (`ai-summary.css`, `ai-summary.js`, `icons/*.svg`, sources and licences in `icons/README.md`) that the `asset` and `icon` helpers inline at render time, so the published page stays one file. `ai-summary.json` (BlockNote blocks for La Suite Docs) is built by the `DocsBlocksBuilder` class (`lib/docs_blocks_builder.rb`), not by a template. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key; `auto` (the default) follows the summary language, `llm.language` when it names a language, or else the transcription-detected language (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
 
 **Process dir output:** `ai-summary.md`, `ai-summary.html`, `transcript.txt`, `transcript_diarized.vtt`, `transcript_diarized.json`, `summary.txt`, `summary.json` (structured mode), `action_items.json`, `metadata.xml` (state="processed"), plus per-provider `transcript_diarized_<name>.json`.
 
