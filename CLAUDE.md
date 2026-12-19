@@ -102,7 +102,7 @@ Every provider script implements the same CLI contract:
 ```
 
 Providers in `src/scripts/transcription/`:
-- `openai_whisper.rb` — OpenAI Whisper API; 25 MB chunk limit; segment quality filter from `no_speech_prob`/`compression_ratio`
+- `openai_whisper.rb` — OpenAI Whisper API; chunks uploaded as FLAC (`openai.upload_format`), a chunk over the 25 MB limit is uploaded in parts cut at pauses; segment quality filter from `no_speech_prob`/`compression_ratio`
 - `albert_whisper.rb` — Albert (French gov) API; language from `meta_recording-transcription-language` metadata → config → env; optional VAD via `node-vad`, with forced VAD re-check on suspiciously short transcriptions
 - `whisper_cpp.rb` — local whisper.cpp fallback
 - `openai_whisper_{main,precise,inclusive,contextual,multilingual}.rb` — **scenario wrappers**: each sets `WHISPER_*`/`OPENAI_*` env-var presets tuned for a use case (already-set env vars win), then `load`s `openai_whisper.rb`
