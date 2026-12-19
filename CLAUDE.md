@@ -73,7 +73,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
-| `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
+| `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
 | `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
 | `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
