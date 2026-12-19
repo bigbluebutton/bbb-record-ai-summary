@@ -26,6 +26,9 @@
     [data-theme="light"] { --bg:#f1f4f9; --panel:#ffffff; --muted:#4b5563; --text:#0f172a; --accent:#2563eb; --ok:#16a34a; --warn:#b45309; --border:#d1d9e6; --shadow:0 8px 18px rgba(2,6,23,.08); }
     [data-theme="dark"] { --bg:#1a1b26; --panel:#24253a; --muted:#9aa5b4; --text:#e1e4ed; --accent:#82aaff; --ok:#9ece6a; --warn:#e0af68; --border:#2e3150; --shadow:0 6px 18px rgba(0,0,0,.25); }
     html, body { height: 100%; }
+    /* In-page links are ordinary anchors; the browser scrolls, updates the
+       address and restores the position on Back. */
+    @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
     body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, Segoe UI, Roboto, Inter, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji","Segoe UI Emoji"; }
     .container { max-width: 980px; margin: 0 auto; padding: 28px 18px 64px; }
     header.hero { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px; box-shadow: var(--shadow); }
@@ -244,8 +247,14 @@
         if (btn) btn.innerHTML = isDark() ? `${SUN} ${I18N.lightMode}` : `${MOON} ${I18N.darkMode}`;
       }
 
-      const saved = localStorage.getItem('theme');
-      if (saved) html.setAttribute('data-theme', saved);
+      // localStorage is shared by everything served from this host (the BBB
+      // client, other playback formats), so the key carries this page's name.
+      // Storage can be unavailable (private mode, blocked): the toggle then
+      // works for the visit and is not remembered.
+      const THEME_KEY = 'bbb-ai-summary:theme';
+      let saved = null;
+      try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* not available */ }
+      if (saved === 'light' || saved === 'dark') html.setAttribute('data-theme', saved);
       html.classList.toggle('dark', isDark());
       updateBtn();
 
@@ -253,7 +262,7 @@
         const next = isDark() ? 'light' : 'dark';
         html.setAttribute('data-theme', next);
         html.classList.toggle('dark', next === 'dark');
-        localStorage.setItem('theme', next);
+        try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* not available */ }
         updateBtn();
       });
     })();
@@ -390,18 +399,6 @@
 
     window.renderTimeline = renderTimeline;
     renderTimeline();
-
-    // Smooth scroll for TOC links
-    document.querySelectorAll('a[href^="#"]').forEach(a => {
-      a.addEventListener('click', (e) => {
-        const el = document.querySelector(a.getAttribute('href'));
-        if (el) {
-          e.preventDefault();
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          history.pushState(null, '', a.getAttribute('href'));
-        }
-      });
-    });
   </script>
 </body>
 </html>
