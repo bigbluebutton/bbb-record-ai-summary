@@ -41,7 +41,9 @@ llm:
   # decides how much of the meeting goes into one call: a meeting that fits is
   # summarized in a single call; a longer one is noted part by part first.
   # Defaults: claude 200000, openai 128000, albert 32000 (Albert serves models
-  # of many sizes; set it to your model's real window).
+  # of many sizes; set it to your model's real window). Tokens are estimated
+  # from the meeting's text: 3 characters per token in the Latin script, fewer
+  # for other scripts (1 for Chinese, Japanese and Korean).
   #
   # max_tokens caps the LENGTH of the generated summary/action-items output. If
   # the model wants to write more than this, generation stops mid-sentence

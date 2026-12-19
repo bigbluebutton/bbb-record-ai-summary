@@ -1060,7 +1060,8 @@ module Extractors
 
       # Generate summary (map-reduce when the input is too large for one call)
       logger.info("Generating summary using LLM...")
-      budget = llm_client.input_char_budget(PROMPT_CHARS_ESTIMATE)
+      budget = llm_client.input_char_budget(PROMPT_CHARS_ESTIMATE,
+                                            chars_per_token: LLMClient::Base.chars_per_token(combined_text))
       summary = if combined_text.length <= budget
                   llm_client.summarize(combined_text)
                 else
@@ -1326,8 +1327,9 @@ module Extractors
       - TRANSCRIPT: what was said, one line per speaker turn, `[hh:mm:ss] Name: text`. Times are
         positions in the recording, with pauses of the recording removed. The text comes from
         speech recognition and may contain errors, especially in names and technical terms.
-      - PART NOTES n: for a long meeting, notes on consecutive parts of the transcript, as
-        JSON, in order, in place of TRANSCRIPT. Their times come from the transcript.
+      - MEETING NOTES: for a long meeting, in place of TRANSCRIPT: notes taken on the whole
+        transcript, in the order of the meeting, usually as JSON. Their times come from the
+        transcript.
       - CHAT: public chat messages, `[hh:mm:ss] Name: text`.
       - SHARED NOTES: the notes the participants wrote together.
       - POLLS: poll questions with the number of votes per answer.
@@ -1351,6 +1353,11 @@ module Extractors
         responsible, and due only to a deadline the data states. Never invent an owner or a
         due date: leave the field out instead.
       - open_questions: questions the meeting raised and did not answer.
+      - With MEETING NOTES: the topics of the notes are the topics of the meeting. Keep each
+        as its own topic with its start, and join two only when they are the same subject.
+        Do not group different subjects under one broader topic. Keep every decision and
+        action item of the notes, joining only duplicates. Drop an open question that the
+        notes answer later or that someone took on as an action item.
       - Time references (`start` of a topic, `at` of a decision or action item) are copied
         exactly from the timestamp of the transcript, notes or chat line they refer to, as
         hh:mm:ss. Leave them out when no line fits.
@@ -1399,8 +1406,16 @@ module Extractors
       Rules:
 
       - part_summary: a short paragraph on what this part is about.
-      - topics, decisions, action_items, open_questions: as they appear in this part. A
-        topic's start is the time of the line where it begins.
+      - topics: one entry for each subject discussed in this part, in order, each with a
+        short title, a summary paragraph and, as start, the time of the line where it
+        begins. Separate subjects (for example separate agenda items) stay separate topics.
+      - Keep the specifics the data gives: amounts, quantities, dates, deadlines, durations,
+        vote results, and the terms of what was agreed.
+      - decisions: only what the participants clearly decided, each with its terms, once.
+      - action_items: tasks someone agreed to do.
+      - open_questions: only questions that were raised and were still unanswered when this
+        part ended. Not a question that was answered, not a remark or a concern, and not a
+        point someone agreed to check: that is an action item.
       #{NOTES_RULES}
       Reply with a single JSON object and nothing else:
       #{NOTES_SHAPE}
@@ -1414,12 +1429,17 @@ module Extractors
       Sections:
 
       - NOTES n: the notes on one part, as JSON, in the order of the parts.
+      - LIMIT: the largest size of your answer, in characters.
 
       Rules:
 
       - part_summary: a short paragraph on what all these parts are about.
-      - Merge duplicate topics, decisions, action items and open questions. Keep topics in
-        the order of their start. Keep time references exactly as the notes give them.
+      - Join duplicate topics, decisions, action items and open questions, and drop an open
+        question that a later part answers. Separate subjects stay separate topics, in the
+        order of their start. Keep time references exactly as the notes give them.
+      - Stay within LIMIT. To save room, shorten the topic summaries and the part_summary
+        first. Keep every decision and every action item with its terms, owner, due and
+        time.
       #{NOTES_RULES}
       Reply with a single JSON object and nothing else:
       #{NOTES_SHAPE}
@@ -1441,8 +1461,10 @@ module Extractors
       return nil if client.is_a?(LLMClient::DisabledClient)
 
       system = system_prompt(client)
-      budget = client.input_char_budget(system.length)
-      logger.info("LLM input budget: #{budget} characters per call (context_tokens=#{client.context_tokens})")
+      cpt = LLMClient::Base.chars_per_token([transcript_text, notes.to_s, chat_lines.join("\n")].join("\n"))
+      budget = client.input_char_budget(system.length, chars_per_token: cpt)
+      logger.info("LLM input budget: #{budget} characters per call (context_tokens=#{client.context_tokens}, " \
+                  "estimated #{cpt.round(2)} characters per token)")
 
       name_section = meeting_name.to_s.strip.empty? ? [] : [PromptSections.fence('MEETING NAME', meeting_name)]
       side_cap = (budget * SIDE_DATA_SHARE).floor
@@ -1463,7 +1485,7 @@ module Extractors
                             elsif transcript_text.length <= transcript_budget
                               [PromptSections.fence('TRANSCRIPT', transcript_text)]
                             else
-                              notes_sections(client, transcript_lines, transcript_budget, logger)
+                              notes_sections(client, transcript_lines, transcript_budget, logger, cpt)
                             end
       user = (name_section + transcript_sections + side_sections).join("\n\n")
 
@@ -1531,9 +1553,9 @@ module Extractors
 
     # Map step: JSON notes per part of the transcript, cut between lines into
     # parts of even size, then merged until they fit in +target+ characters.
-    # Returns the PART NOTES sections for the final call.
-    def self.notes_sections(client, lines, target, logger)
-      part_budget = client.input_char_budget(PART_NOTES_PROMPT.length) - 200
+    # Returns the MEETING NOTES section for the final call, in an array.
+    def self.notes_sections(client, lines, target, logger, cpt = LLMClient::Base::CHARS_PER_TOKEN)
+      part_budget = client.input_char_budget(PART_NOTES_PROMPT.length, chars_per_token: cpt) - 200
       total = lines.sum { |l| l.length + 1 }
       count = (total.to_f / part_budget).ceil
       parts = chunk_lines(lines, [(total.to_f / count).ceil + 200, part_budget].min)
@@ -1546,38 +1568,100 @@ module Extractors
         notes_call(client, user, PART_NOTES_PROMPT, logger)
       end
 
-      notes = merge_notes(client, notes, target, logger)
-      notes.each_with_index.map { |n, i| PromptSections.fence("PART NOTES #{i + 1}", n) }
+      notes = merge_notes(client, notes, target, logger, cpt)
+      [PromptSections.fence('MEETING NOTES', join_notes(notes))]
+    end
+
+    # The notes of all parts as one JSON object, lists in the order of the
+    # meeting. Handing the final call one flat list of topics, and not one
+    # block per part, keeps it from making a topic out of each part. Notes
+    # that are not JSON are passed on as they are.
+    def self.join_notes(notes)
+      parsed = notes.map { |n| parse_json_object(n) }
+      return notes.join("\n\n") unless parsed.all? { |n| n.is_a?(Hash) }
+
+      list = ->(key) { parsed.flat_map { |n| n[key].is_a?(Array) ? n[key] : [] } }
+      JSON.generate({ 'summaries' => parsed.map { |n| n['part_summary'] }.compact,
+                      'topics' => list.('topics'), 'decisions' => list.('decisions'),
+                      'action_items' => list.('action_items'), 'open_questions' => list.('open_questions') }
+                    .reject { |_k, v| v.empty? })
     end
 
     # Merges consecutive notes in groups that fit one call, level by level,
-    # until all of them fit in +target+. What still does not fit after
-    # MAX_MERGE_LEVELS is shortened evenly.
-    def self.merge_notes(client, notes, target, logger)
-      merge_budget = client.input_char_budget(MERGE_NOTES_PROMPT.length) - 200
+    # until all of them fit in +target+. Each merge call is told how large its
+    # answer may be. What still does not fit after MAX_MERGE_LEVELS is
+    # shortened field by field (see shrink_note), never cut in mid-JSON.
+    def self.merge_notes(client, notes, target, logger, cpt = LLMClient::Base::CHARS_PER_TOKEN)
+      merge_budget = client.input_char_budget(MERGE_NOTES_PROMPT.length, chars_per_token: cpt) - 200
       fits = -> { notes.sum { |n| n.length + 64 } <= target }
 
       MAX_MERGE_LEVELS.times do |level|
         break if fits.() || notes.size < 2
 
         groups = group_notes(notes, merge_budget)
+        limit = [target / groups.size - 64, 500].max
         logger.info("Notes (#{notes.sum(&:length)} characters) do not fit in the final call (#{target}): " \
-                    "merging #{notes.size} into #{groups.size} (level #{level + 1})")
+                    "merging #{notes.size} into #{groups.size} of at most #{limit} characters (level #{level + 1})")
         notes = groups.map do |group|
           next group.first if group.size == 1
 
-          user = group.each_with_index.map { |n, i| PromptSections.fence("NOTES #{i + 1}", n) }.join("\n\n")
+          user = (group.each_with_index.map { |n, i| PromptSections.fence("NOTES #{i + 1}", n) } +
+                  [PromptSections.fence('LIMIT', "#{limit} characters")]).join("\n\n")
           notes_call(client, user, MERGE_NOTES_PROMPT, logger) || group.join("\n")
         end
       end
 
       unless fits.()
         share = [target / [notes.size, 1].max - 64, 500].max
+        lost = Hash.new(0)
+        notes = notes.map { |n| shrink_note(n, share, lost) }
+        detail = lost.empty? ? 'no decision or action item was dropped' : "dropped #{lost.map { |k, v| "#{v} #{k}" }.join(', ')}"
         logger.warn("Notes still exceed the final call after #{MAX_MERGE_LEVELS} merge level(s): " \
-                    "shortening each to #{share} characters")
-        notes = notes.map { |n| n[0, share] }
+                    "shortened each to #{share} characters (#{detail})")
+        $ai_summary_notes_lost = lost.values.sum if lost.values.sum.positive?
       end
       notes
+    end
+
+    # Makes one JSON note fit in +max_chars+ by giving up the least important
+    # fields first: long topic summaries, the part summary, open questions,
+    # the topics, and only then decisions and action items from the end.
+    # What is dropped in that last step is counted in +lost+. Notes that are
+    # not JSON are cut at a line end.
+    def self.shrink_note(note, max_chars, lost = Hash.new(0))
+      return note if note.length <= max_chars
+
+      data = parse_json_object(note)
+      unless data.is_a?(Hash)
+        cut = note[0, max_chars]
+        return cut.include?("\n") ? cut[0, cut.rindex("\n")] : cut
+      end
+
+      topics = -> { Array(data['topics']).select { |t| t.is_a?(Hash) } }
+      steps = [
+        -> { topics.().each { |t| t['summary'] = t['summary'].to_s[0, 160] } },
+        -> { data['part_summary'] = data['part_summary'].to_s[0, 300] },
+        -> { topics.().each { |t| t.delete('summary') } },
+        -> { data.delete('open_questions') },
+        -> { data.delete('part_summary') },
+        -> { data.delete('topics') }
+      ]
+      steps.each do |step|
+        step.()
+        out = JSON.generate(data)
+        return out if out.length <= max_chars
+      end
+
+      loop do
+        key = %w[action_items decisions].max_by { |k| Array(data[k]).size }
+        break if Array(data[key]).empty?
+
+        data[key].pop
+        lost[key.tr('_', ' ').chomp('s') + '(s)'] += 1
+        out = JSON.generate(data)
+        return out if out.length <= max_chars
+      end
+      JSON.generate(data)[0, max_chars]
     end
 
     # Consecutive groups that fit in +budget+; at least two notes per group so
@@ -1613,6 +1697,8 @@ module Extractors
         return answer.strip
       end
 
+      logger.info("Notes: #{data[:topics].size} topic(s), #{data[:decisions].size} decision(s), " \
+                  "#{data[:action_items].size} action item(s), #{data[:open_questions].size} open question(s)")
       JSON.generate({ part_summary: data[:overview], topics: data[:topics], decisions: data[:decisions],
                       action_items: data[:action_items], open_questions: data[:open_questions] }
                     .reject { |_k, v| v.nil? || v.empty? })
@@ -2375,7 +2461,8 @@ unless FileTest.directory?(target_dir)
       'llm_summary_ms'      => llm_calls.select { |c| c[:op] == 'summary' }.sum { |c| c[:ms] },
       'llm_action_items_ms' => llm_calls.select { |c| c[:op] == 'action_items' }.sum { |c| c[:ms] },
       'llm_total_ms'        => llm_calls.sum { |c| c[:ms] },
-      'llm_failed_calls'    => llm_calls.count { |c| !c[:ok] }
+      'llm_failed_calls'    => llm_calls.count { |c| !c[:ok] },
+      'summary_notes_lost'  => $ai_summary_notes_lost.to_i
     }
     summary_present = File.exist?("#{target_dir}/summary.txt")
     # 'ok' means this stage produced what it exists to produce, matching the
@@ -2388,7 +2475,10 @@ unless FileTest.directory?(target_dir)
     # the summary_present arm — with 'disabled' exempted, the one provider that
     # is meant to produce nothing.
     llm_disabled = llm_timings['llm_provider'].to_s == 'disabled'
+    # So is a long meeting whose notes had to give up decisions or action items
+    # to fit the model's context (see StructuredSummaryExtractor.shrink_note).
     process_outcome = if llm_timings['llm_failed_calls'].to_i.positive? ||
+                         llm_timings['summary_notes_lost'].to_i.positive? ||
                          (!summary_present && !llm_disabled)
                         'degraded'
                       else
@@ -2411,6 +2501,7 @@ unless FileTest.directory?(target_dir)
                             llm_action_items_ms: llm_timings['llm_action_items_ms'],
                             llm_total_ms: llm_timings['llm_total_ms'],
                             llm_failed_calls: llm_timings['llm_failed_calls'],
+                            summary_notes_lost: llm_timings['summary_notes_lost'],
                             summary_present: summary_present,
                             action_items: (JSON.parse(File.read("#{target_dir}/action_items.json")).length rescue nil))
 

@@ -194,9 +194,22 @@ module LLMClient
     # Output room assumed when llm.<provider>.max_tokens is not set (reasoning
     # models also spend output tokens on thinking).
     DEFAULT_OUTPUT_TOKENS = 8_192
-    # No tokenizer: estimate tokens as characters / 3, which over-counts for
-    # English and most European languages, so the budget errs on the safe side.
+    # No tokenizer: tokens are estimated from the characters, by script.
+    # Characters / 3 over-counts for languages in the Latin script, so the
+    # budget errs on the safe side there. Other scripts take more tokens per
+    # character (measured with gpt-5.4-mini: Greek, Hebrew, Thai, Tamil,
+    # Georgian 0.35-0.45, Korean 0.6, Chinese 0.7, Japanese 0.85, Amharic 1.6),
+    # so they are counted with the weights below.
     CHARS_PER_TOKEN = 3.0
+    TOKENS_PER_CHAR_BY_SCRIPT = [
+      [/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/, 1.0],
+      [/\p{Ethiopic}/, 1.75]
+    ].freeze
+    # Any other character past the Latin blocks (Greek, Cyrillic, Arabic, ...).
+    OTHER_SCRIPT = /[^\u0000-\u024F]/.freeze
+    TOKENS_PER_OTHER_SCRIPT_CHAR = 0.5
+    # The estimate reads at most this many characters, spread over the text.
+    TOKEN_SAMPLE_CHARS = 60_000
     # Share of the context kept free for the estimate's error and the message
     # framing.
     CONTEXT_MARGIN = 0.10
@@ -210,14 +223,47 @@ module LLMClient
       (@provider_config['max_tokens'] || DEFAULT_OUTPUT_TOKENS).to_i
     end
 
+    # Characters per token to assume for +text+: CHARS_PER_TOKEN for text in
+    # the Latin script, less for scripts that take more tokens per character.
+    # Never more than CHARS_PER_TOKEN.
+    def self.chars_per_token(text)
+      text = text.to_s
+      return CHARS_PER_TOKEN if text.empty?
+
+      sample = token_sample(text)
+      dense_chars = 0
+      tokens = 0.0
+      TOKENS_PER_CHAR_BY_SCRIPT.each do |pattern, weight|
+        n = sample.scan(pattern).size
+        dense_chars += n
+        tokens += n * weight
+      end
+      other = sample.scan(OTHER_SCRIPT).size - dense_chars
+      tokens += other * TOKENS_PER_OTHER_SCRIPT_CHAR
+      tokens += (sample.length - dense_chars - other) / CHARS_PER_TOKEN
+      [sample.length / [tokens, 1.0].max, CHARS_PER_TOKEN].min
+    end
+
+    # Up to TOKEN_SAMPLE_CHARS of +text+, taken in slices spread evenly over
+    # it, so a meeting that changes language half way is still measured.
+    def self.token_sample(text)
+      return text if text.length <= TOKEN_SAMPLE_CHARS
+
+      slices = 12
+      size = TOKEN_SAMPLE_CHARS / slices
+      step = (text.length - size) / (slices - 1)
+      (0...slices).map { |i| text[i * step, size] }.join
+    end
+
     # Characters of meeting data one call can carry next to a system prompt of
     # +prompt_chars+ characters: the context minus the output room, the prompt
-    # and a margin. Never below MIN_INPUT_CHARS, so a misconfigured small
-    # context still makes progress.
-    def input_char_budget(prompt_chars)
+    # and a margin. +chars_per_token+ is the estimate for the meeting's text
+    # (see .chars_per_token). Never below MIN_INPUT_CHARS, so a misconfigured
+    # small context still makes progress.
+    def input_char_budget(prompt_chars, chars_per_token: CHARS_PER_TOKEN)
       tokens = context_tokens - max_output_tokens - (prompt_chars / CHARS_PER_TOKEN).ceil -
                (context_tokens * CONTEXT_MARGIN).ceil
-      [(tokens * CHARS_PER_TOKEN).floor, MIN_INPUT_CHARS].max
+      [(tokens * chars_per_token).floor, MIN_INPUT_CHARS].max
     end
 
     protected
