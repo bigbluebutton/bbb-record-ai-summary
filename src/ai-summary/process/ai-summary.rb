@@ -883,34 +883,29 @@ module Extractors
       lines.join("\n")
     end
 
-    # Extract recording start time as absolute UTC ms (consistent with AudioTrackPublishedEvent).
-    # Tries RecordStatusEvent first, then falls back to the first event that carries timestampUTC.
+    # Recording start on the events' monotonic clock: the `timestamp` attribute
+    # (milliseconds since the server started) of the first RecordStatusEvent that
+    # turns recording on, else of the first event. Every offset is a difference
+    # between two `timestamp` attributes; the timestampUTC child is wall-clock
+    # time, which jumps when the server's clock is corrected.
     def self.extract_recording_start_time(events_doc, logger)
-      # Preferred: explicit recording-start marker
       record_event = events_doc.xpath("//event[@eventname='RecordStatusEvent']").find do |e|
         e.xpath('status').text.strip == 'true'
       end
 
-      if record_event
-        ts = record_event.xpath('timestampUTC').text.to_i
-        if ts > 0
-          logger.info("Recording start from RecordStatusEvent timestampUTC: #{ts}")
-          return ts
-        end
+      ts = record_event && record_event['timestamp'].to_i
+      if ts && ts > 0
+        logger.info("Recording start from RecordStatusEvent timestamp: #{ts}")
+        return ts
       end
 
-      # Fallback: first event in events.xml that has a timestampUTC child element.
-      # NOTE: the `timestamp` attribute on events is ms since the BBB server started
-      # (not Unix epoch), so we must use timestampUTC for a consistent time reference.
-      events_doc.xpath("//event").each do |e|
-        ts = e.at_xpath('timestampUTC')&.text.to_i
-        if ts && ts > 0
-          logger.info("Recording start from first event with timestampUTC: #{ts}")
-          return ts
-        end
+      ts = BigBlueButton::Events.first_event_timestamp(events_doc)
+      if ts && ts > 0
+        logger.info("Recording start from first event timestamp: #{ts}")
+        return ts
       end
 
-      logger.warn("Could not determine recording start from timestampUTC in events.xml")
+      logger.warn("Could not determine recording start from the event timestamps in events.xml")
       nil
     end
 
@@ -1943,20 +1938,21 @@ module Extractors
       CHAT_EVENT_NAMES.each do |event_name|
         events_doc.xpath("//event[@eventname='#{event_name}']").each do |event|
           sender_id     = event.at_xpath('senderId')&.text.to_s.strip
-          timestamp_utc = event.at_xpath('timestampUTC')&.text.to_i
+          event_ts      = event['timestamp'].to_i
           raw_message   = event.at_xpath('message')&.text.to_s
 
-          next if sender_id.empty? || timestamp_utc == 0
+          next if sender_id.empty? || event_ts == 0
 
           plain_message = strip_html(raw_message).strip
           next if plain_message.empty?
 
           # Compute pause-adjusted playback position.
-          # Fallback: simple UTC offset when no recording intervals are available.
+          # Fallback: offset from the recording start when no recording
+          # intervals are available. Both are `timestamp` attributes.
           playback_ms = if recording_intervals.empty?
-            timestamp_utc - recording_start_ms
+            event_ts - recording_start_ms
           else
-            get_playback_offset_ms(event['timestamp'].to_i, recording_intervals)
+            get_playback_offset_ms(event_ts, recording_intervals)
           end
           next if playback_ms.nil?
 
