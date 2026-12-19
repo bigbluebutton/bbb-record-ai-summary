@@ -40,6 +40,10 @@
 require 'nokogiri'
 require 'securerandom'
 require 'fileutils'
+# Installed next to lib/ai-summary; in the source tree under src/ai-summary/lib.
+require(%w[../ai-summary/config.rb ../../ai-summary/lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 module TranscriptionUtils
   MERGE_GAP_MS = 2_000

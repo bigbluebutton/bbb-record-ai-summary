@@ -187,6 +187,7 @@ cp -r "$FORMAT_SRC/publish/ai-summary.rb" "$BBB_SCRIPTS/publish"
 mkdir -p "$BBB_LIB/ai-summary"
 
 cp "$FORMAT_SRC/lib/llm_client.rb" "$BBB_LIB/ai-summary"
+cp "$FORMAT_SRC/lib/config.rb" "$BBB_LIB/ai-summary"
 
 # Copy template files to correct place
 # /usr/local/bigbluebutton/core/playback/ai-summary

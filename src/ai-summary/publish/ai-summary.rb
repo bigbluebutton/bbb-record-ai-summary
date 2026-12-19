@@ -24,33 +24,11 @@ require 'rubygems'
 require 'optimist'
 require 'yaml'
 require 'builder'
+require(%w[../../lib/ai-summary/config.rb ../lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 FORMAT_NAME = 'ai-summary'.freeze
-
-# Recursively merges +override+ into +base+, combining nested hashes key-by-key
-# so that only the keys present in +override+ are changed.
-def deep_merge_hashes(base, override)
-  base.merge(override) do |_key, base_val, override_val|
-    if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-      deep_merge_hashes(base_val, override_val)
-    else
-      override_val
-    end
-  end
-end
-
-# Loads the ai-summary format config from +path+ and applies an optional
-def load_format_config(path)
-  cfg = YAML.safe_load(File.read(path)) || {}
-
-  override_path = '/etc/bigbluebutton/ai-summary.yml'
-  if File.exist?(override_path)
-    override = YAML.safe_load(File.read(override_path)) || {}
-    cfg = deep_merge_hashes(cfg, override)
-  end
-
-  cfg
-end
 
 # Helper method to parse meeting ID and playback format.
 # Strips the known "-ai-summary" suffix rather than splitting on the last hyphen,
@@ -219,7 +197,7 @@ meeting_id, playback = parse_meeting_id(opts[:meeting_id])
 exit 0 unless playback == "ai-summary"
 
 bbb_props    = BigBlueButton.read_props
-format_props = load_format_config('ai-summary.yml')
+format_props = AiSummaryConfig.format_config
 
 # Set up paths
 log_dir = bbb_props['log_dir']

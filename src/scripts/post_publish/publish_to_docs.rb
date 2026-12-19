@@ -34,6 +34,9 @@ require 'logger'
 require 'fileutils'
 require 'securerandom'
 require 'nokogiri'
+require(%w[../../lib/ai-summary/config.rb ../../ai-summary/lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 opts = Optimist::options do
   opt :meeting_id, 'Meeting ID',                          type: String
@@ -51,40 +54,9 @@ unless format_name == 'ai-summary'
 end
 
 
-# Recursively merges +override+ into +base+, combining nested hashes key-by-key
-# so that only the keys present in +override+ are changed.
-def deep_merge_hashes(base, override)
-  base.merge(override) do |_key, base_val, override_val|
-    if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-      deep_merge_hashes(base_val, override_val)
-    else
-      override_val
-    end
-  end
-end
-
-# Reads ai-summary.yml from +config_path+, applies an optional operator
-def load_docs_config(config_path, logger)
-  unless File.exist?(config_path)
-    logger.info("ai-summary.yml not found at #{config_path} — skipping docs upload.")
-    return nil
-  end
-
-  full_config = YAML.safe_load(File.read(config_path)) || {}
-
-  override_path = '/etc/bigbluebutton/ai-summary.yml'
-  if File.exist?(override_path)
-    override = YAML.safe_load(File.read(override_path)) || {}
-    full_config = deep_merge_hashes(full_config, override)
-    logger.info("Applied config override from #{override_path}")
-  end
-
-  full_config
-end
-
 bbb_props     = BigBlueButton.read_props
-log_dir       = bbb_props['log_dir']       || '/var/log/bigbluebutton'
-recording_dir = bbb_props['recording_dir'] || '/var/bigbluebutton/recording'
+log_dir       = bbb_props['log_dir']       || AiSummaryConfig::DEFAULT_LOG_DIR
+recording_dir = bbb_props['recording_dir'] || AiSummaryConfig::DEFAULT_RECORDING_DIR
 
 FileUtils.mkdir_p("#{log_dir}/ai-summary")
 logger = Logger.new("#{log_dir}/ai-summary/post_publish-docs-#{meeting_id}.log", 'daily')
@@ -94,10 +66,13 @@ logger.info('=== publish_to_docs post_publish ===')
 logger.info("Meeting ID : #{meeting_id}")
 logger.info("Format     : #{format_name}")
 
-format_props = load_docs_config('ai-summary.yml', logger)
-if format_props.nil?
+if AiSummaryConfig.format_config_path.nil?
   logger.info('No ai-summary.yml found — skipping docs upload.')
   exit 0
+end
+format_props = AiSummaryConfig.format_config
+if File.exist?(AiSummaryConfig::FORMAT_OVERRIDE_PATH)
+  logger.info("Applied config override from #{AiSummaryConfig::FORMAT_OVERRIDE_PATH}")
 end
 
 publish_dir = format_props['publish_dir']
