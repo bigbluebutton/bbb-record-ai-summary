@@ -63,8 +63,13 @@ override_dh_auto_install:
 		debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/
 	install -m 644 src/ai-summary/templates/ai-summary.html.erb \
 		debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/
-	install -m 644 src/ai-summary/templates/ai-summary.json.erb \
-		debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/
+
+	# Stylesheet, script and icons inlined into the page when it is rendered
+	install -d debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/assets/icons
+	install -m 644 src/ai-summary/templates/assets/ai-summary.css src/ai-summary/templates/assets/ai-summary.js \
+		debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/assets/
+	install -m 644 src/ai-summary/templates/assets/icons/*.svg src/ai-summary/templates/assets/icons/README.md \
+		debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/assets/icons/
 
 	# Locale files
 	install -d debian/bbb-record-ai-summary/usr/local/bigbluebutton/core/playback/ai-summary/locales
