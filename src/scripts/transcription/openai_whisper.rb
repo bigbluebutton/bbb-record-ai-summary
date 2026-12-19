@@ -57,7 +57,6 @@
 require 'net/http'
 require 'uri'
 require 'json'
-require 'securerandom'
 require 'yaml'
 require 'logger'
 require 'fileutils'
@@ -144,12 +143,6 @@ def log_error(msg)
   end
 end
 
-def text_field(boundary, name, value)
-  "--#{boundary}\r\n" \
-  "Content-Disposition: form-data; name=\"#{name}\"\r\n\r\n" \
-  "#{value}\r\n"
-end
-
 # Posts a single WAV chunk to the OpenAI Whisper API.
 #
 # Returns a hash:
@@ -175,36 +168,30 @@ def call_openai(wav_path, api_key, language, http, chunk_offset_ms: 0,
     return empty_result
   end
 
-  boundary   = "----OpenAIBoundary#{SecureRandom.hex(16)}"
-  body_parts = []
-  body_parts << text_field(boundary, 'model',           model)
-  body_parts << text_field(boundary, 'language',        language) if language
+  fields = [['model', model]]
+  fields << ['language', language] if language
   if response_format == 'json'
-    body_parts << text_field(boundary, 'response_format', 'json')
+    fields << %w[response_format json]
   else
-    body_parts << text_field(boundary, 'response_format', 'verbose_json')
-    body_parts << text_field(boundary, 'timestamp_granularities[]', 'segment')
-    body_parts << text_field(boundary, 'temperature',     temperature.to_s)
-    body_parts << text_field(boundary, 'prompt',          prompt) if prompt
+    fields << %w[response_format verbose_json]
+    fields << ['timestamp_granularities[]', 'segment']
+    fields << ['temperature', temperature.to_s]
+    fields << ['prompt', prompt] if prompt
   end
   if diarization_model?(model)
-    (known_speaker_names || []).each do |name|
-      body_parts << text_field(boundary, 'known_speaker_names[]', name)
-    end
+    (known_speaker_names || []).each { |name| fields << ['known_speaker_names[]', name] }
   end
-  body_parts << "--#{boundary}\r\n" \
-                "Content-Disposition: form-data; name=\"file\"; " \
-                "filename=\"#{File.basename(wav_path)}\"\r\n" \
-                "Content-Type: application/octet-stream\r\n\r\n"
-  body_parts << File.binread(wav_path)
-  body_parts << "\r\n--#{boundary}--\r\n"
 
   req = Net::HTTP::Post.new('/v1/audio/transcriptions')
   req['Authorization'] = "Bearer #{api_key}"
-  req['Content-Type']  = "multipart/form-data; boundary=#{boundary}"
-  req.body             = body_parts.map(&:b).join
 
-  response = http.request(req)
+  # Net::HTTP builds the multipart body and reads the audio from the open
+  # file, so the request is sent inside the block.
+  response = File.open(wav_path, 'rb') do |audio|
+    fields << ['file', audio, { filename: File.basename(wav_path), content_type: 'application/octet-stream' }]
+    req.set_form(fields, 'multipart/form-data')
+    http.request(req)
+  end
   unless response.is_a?(Net::HTTPSuccess)
     log_error "PROVIDER_ERROR OpenAI API HTTP #{response.code}: #{response.body.to_s[0, 200]}"
     return empty_result.merge(api_error: true)
