@@ -163,6 +163,7 @@ AI_SUMMARY_METRICS v=1 stage=pipeline meeting_id=… run_id=1786670563-31415 out
 |---|---|---|
 | `ok` | Produced everything | 0 |
 | `degraded` | Ran to completion and the recording published, but something inside was lost — an LLM call failed, the PDF did not convert, or some audio tracks did not transcribe. The neighbouring fields (`llm_failed_calls`, `pdf_ms`, `tracks_failed`) say which | 0 |
+| `skipped` | Nothing to summarize (no transcript, notes, polls or chat): the recording is marked done and published without an ai-summary playback. Logged with `reason=no_content` | 0 |
 | `failed` | Produced nothing; the script raised and the pipeline should retry | 1 |
 
 So one grep finds every run worth looking at:

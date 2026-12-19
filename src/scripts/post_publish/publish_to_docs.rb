@@ -141,6 +141,13 @@ logger.info("Meeting name       : #{meeting_name}")
 
 md_path = "#{publish_dir}/#{meeting_id}/ai-summary.md"
 
+# A recording with nothing to summarize is published without an ai-summary
+# playback, so there is nothing to upload.
+unless File.directory?("#{publish_dir}/#{meeting_id}")
+  logger.info("No ai-summary published for #{meeting_id}, skipping docs upload.")
+  exit 0
+end
+
 unless File.exist?(md_path)
   logger.error("Markdown file not found: #{md_path}")
   exit 1
