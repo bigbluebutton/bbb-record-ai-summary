@@ -69,7 +69,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | Extractor | Description |
 |---|---|
 | `AttendeesExtractor` | Unique participant names from `ParticipantJoinEvent` |
-| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}` with sanitized CSS |
+| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}`. The HTML is the export's body passed through `NotesScrubber`, a Loofah allow-list (formatting elements, `http`/`https`/`mailto` links, no `style`); the page styles it under `#notes-content` |
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
@@ -119,7 +119,7 @@ Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` r
 - Process script receives `<meeting_id>`; publish script receives `<meeting_id>-ai-summary`
 - Status files: `recording/status/processed/<meeting_id>-ai-summary.done`, `recording/status/published/<meeting_id>-ai-summary.done|.fail`
 - Scripts require the BBB core library `/usr/local/bigbluebutton/core/lib/recordandplayback` (real on a BBB server, shim from `dev/lib/` otherwise)
-- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
+- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, `loofah`, plus optional `anthropic`/`openai`
 
 ## Logging
 
