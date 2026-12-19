@@ -137,6 +137,8 @@ setup_bbb_tree() {
   # LLM client (must be under BBB_CORE so __dir__ passes production check)
   sudo ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/llm_client.rb" "$BBB_LIB/ai-summary/llm_client.rb"
   echo "  [symlink] lib/ai-summary/llm_client.rb"
+  sudo ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/config.rb" "$BBB_LIB/ai-summary/config.rb"
+  echo "  [symlink] lib/ai-summary/config.rb"
 
   # Transcription providers
   for f in openai_whisper.rb albert_whisper.rb transcription_utils.rb; do
@@ -232,6 +234,7 @@ YAML
   # In dev mode that resolves to src/lib/ai-summary/ so we symlink it
   mkdir -p "$PROJECT_ROOT/src/lib/ai-summary"
   ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/llm_client.rb" "$PROJECT_ROOT/src/lib/ai-summary/llm_client.rb"
+  ln -sfn "$PROJECT_ROOT/src/ai-summary/lib/config.rb" "$PROJECT_ROOT/src/lib/ai-summary/config.rb"
 
   # src/ai-summary.yml — read by process script in dev mode
   local ai_yml="$PROJECT_ROOT/src/ai-summary.yml"

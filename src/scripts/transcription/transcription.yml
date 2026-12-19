@@ -95,6 +95,12 @@ openai:
   # Any other value logs a warning and falls back to verbose_json.
   # response_format: verbose_json
 
+  # Audio format the speech chunks are uploaded in: flac (default, lossless,
+  # about half the size of WAV), ogg (Opus, about a tenth; lossy) or wav.
+  # A chunk that is still over OpenAI's 25 MB limit is uploaded in parts, cut
+  # at pauses, so a long uninterrupted speech is transcribed in full.
+  # upload_format: flac
+
   # Model used with response_format: verbose_json.
   # model: "whisper-1"
 

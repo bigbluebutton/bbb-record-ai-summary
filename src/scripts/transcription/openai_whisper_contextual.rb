@@ -35,17 +35,7 @@ events_xml = ARGV[2]
 
 context_prompt = ENV['WHISPER_CONTEXT_PROMPT'].to_s.strip
 if context_prompt.empty?
-  yml_path = File.join(__dir__, 'transcription.yml')
-  override_path = '/etc/bigbluebutton/post-archive-transcription.yml'
-  [yml_path, override_path].each do |path|
-    next unless File.exist?(path)
-    cfg = YAML.safe_load(File.read(path)) rescue {}
-    val = cfg.dig('openai', 'context_prompt').to_s.strip
-    unless val.empty?
-      context_prompt = val
-      break
-    end
-  end
+  context_prompt = AiSummaryConfig.transcription_config.dig('openai', 'context_prompt').to_s.strip
 end
 
 if audio_file && events_xml && File.exist?(events_xml)

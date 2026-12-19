@@ -30,6 +30,10 @@ require 'erb'
 require 'time'
 
 require File.expand_path('../../../lib/ai-summary/llm_client.rb', __FILE__)
+require 'loofah'
+require(%w[../../lib/ai-summary/config.rb ../lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 # --- Metrics ----------------------------------------------------------------
 # Per-meeting logs are appended across reruns, so durations derived by
@@ -162,7 +166,7 @@ module MarkdownConverter
     html = markdown_text.dup
 
     # Escape HTML entities first
-    html = escape_html(html)
+    html = ERB::Util.html_escape(html)
 
     # Convert headers (must be done before other formatting)
     html = html.gsub(/^### (.+)$/, '<h3>\1</h3>')
@@ -201,14 +205,6 @@ module MarkdownConverter
   end
 
   private
-
-  def self.escape_html(text)
-    text.gsub('&', '&amp;')
-        .gsub('<', '&lt;')
-        .gsub('>', '&gt;')
-        .gsub('"', '&quot;')
-        .gsub("'", '&#39;')
-  end
 
   def self.convert_unordered_lists(html)
     lines = html.lines
@@ -383,12 +379,69 @@ module Extractors
       attendees.any? ? attendees.sort : []
     end
   end
-  class NotesExtractor
-    # Elements that can execute script or exfiltrate data when the notes HTML
-    # is embedded in the published report.
-    DANGEROUS_ELEMENTS = %w[script iframe frame frameset object embed form base meta link applet].freeze
-    URI_ATTRIBUTES     = %w[href src action formaction xlink:href].freeze
+  # Keeps the shared notes' formatting and nothing else. The notes are written
+  # by meeting participants and are embedded in the published page, so this is
+  # an allow-list: an element or attribute that is not named here does not
+  # reach the page.
+  class NotesScrubber < Loofah::Scrubber
+    # Kept, with the attributes listed for them.
+    ELEMENTS = {
+      'a' => %w[href title], 'img' => %w[src alt title width height],
+      'ol' => %w[start type], 'td' => %w[colspan rowspan], 'th' => %w[colspan rowspan],
+      'input' => %w[type checked disabled]
+    }.merge(%w[p br b strong i em u s del strike sub sup span div ul li h1 h2 h3 h4 h5 h6
+               blockquote code pre hr table thead tbody tfoot tr caption].to_h { |name| [name, []] }).freeze
+    # Formatting hooks of the notes export (text colour, nesting, checklists);
+    # the page styles them, see #notes-content in ai-summary.html.erb.
+    GLOBAL_ATTRIBUTES = %w[data-style-type data-value data-nesting-level data-checked].freeze
+    # Removed together with what is inside them. Any other element that is
+    # not kept is replaced by its contents, so its text stays.
+    DROPPED_WITH_CONTENT = %w[script style iframe frame frameset object embed applet svg math template
+                              noscript noembed noframes title head textarea select option button
+                              audio video canvas map].freeze
+    LINK_URL  = /\A(?:https?:|mailto:)/i.freeze
+    IMAGE_URL = %r{\A(?:https?:|data:image/(?:png|jpe?g|gif|webp);base64,)}i.freeze
 
+    def initialize
+      super
+      # Children first, so that an element replaced by its contents leaves
+      # contents that have already been checked.
+      @direction = :bottom_up
+    end
+
+    def scrub(node)
+      return node.remove if node.comment? || node.processing_instruction? || node.cdata?
+      return unless node.element?
+
+      name = node.name.downcase
+      return node.remove if DROPPED_WITH_CONTENT.include?(name)
+      return node.replace(node.children) unless ELEMENTS.key?(name)
+      return node.remove if name == 'input' && node['type'].to_s.downcase != 'checkbox'
+
+      allowed = ELEMENTS[name] + GLOBAL_ATTRIBUTES
+      node.attribute_nodes.each do |attr|
+        node.remove_attribute(attr.name) unless attr.namespace.nil? && allowed.include?(attr.name.downcase)
+      end
+      scrub_url(node, 'href', LINK_URL)
+      scrub_url(node, 'src', IMAGE_URL)
+      node['rel'] = 'noopener noreferrer nofollow' if name == 'a' && node['href']
+      node['disabled'] = 'disabled' if name == 'input'
+      node.remove if name == 'img' && node['src'].nil?
+    end
+
+    private
+
+    # Browsers ignore whitespace and control characters inside a URL scheme, so
+    # the check does too.
+    def scrub_url(node, attribute, pattern)
+      value = node[attribute]
+      return if value.nil?
+
+      node.remove_attribute(attribute) unless value.gsub(/[[:space:][:cntrl:]]/, '').match?(pattern)
+    end
+  end
+
+  class NotesExtractor
     def extract(raw_archive_dir, html_to_plain_text_method, logger)
       notes_html_file = "#{raw_archive_dir}/notes/notes.html"
 
@@ -402,43 +455,19 @@ module Extractors
 
       return nil if text_content.strip.empty?
 
-      sanitized_html = sanitize_html(html_content)
-      sanitized_html = sanitized_html.gsub(/<style([^>]*)>(.*?)<\/style>/im) do
-        attrs = Regexp.last_match(1)
-        css   = Regexp.last_match(2)
-        css   = css.gsub(/\b(?:html|body)\s*\{[^}]*\}/i, '')
-        css.strip.empty? ? '' : "<style#{attrs}>#{css}</style>"
-      end
-      { plain_text: text_content, html: sanitized_html }
+      { plain_text: text_content, html: sanitize_html(html_content) }
     end
 
     private
 
-    # The notes HTML keeps its markup (it is embedded raw in the report), but
-    # script-capable elements, event-handler attributes, and script-scheme URLs
-    # are removed. data: URLs are allowed for images only.
+    # The body of the notes export, reduced to the elements and attributes
+    # NotesScrubber allows. The export's own <style> block and every style
+    # attribute are dropped: the page it is embedded in styles the notes.
     def sanitize_html(html_content)
-      doc = Nokogiri::HTML(html_content)
-      doc.css(DANGEROUS_ELEMENTS.join(',')).each(&:remove)
+      body = Nokogiri::HTML(html_content).at('body')
+      return '' if body.nil?
 
-      doc.traverse do |node|
-        next unless node.element?
-
-        node.attribute_nodes.each do |attr|
-          name = attr.name.downcase
-          if name.start_with?('on')
-            node.remove_attribute(attr.name)
-          elsif URI_ATTRIBUTES.include?(name)
-            value = attr.value.to_s.gsub(/[[:space:]]/, '').downcase
-            if value.start_with?('javascript:', 'vbscript:') ||
-               (value.start_with?('data:') && !value.start_with?('data:image/'))
-              node.remove_attribute(attr.name)
-            end
-          end
-        end
-      end
-
-      doc.to_html
+      Loofah.fragment(body.inner_html).scrub!(NotesScrubber.new).to_html.strip
     end
   end
 
@@ -857,34 +886,29 @@ module Extractors
       lines.join("\n")
     end
 
-    # Extract recording start time as absolute UTC ms (consistent with AudioTrackPublishedEvent).
-    # Tries RecordStatusEvent first, then falls back to the first event that carries timestampUTC.
+    # Recording start on the events' monotonic clock: the `timestamp` attribute
+    # (milliseconds since the server started) of the first RecordStatusEvent that
+    # turns recording on, else of the first event. Every offset is a difference
+    # between two `timestamp` attributes; the timestampUTC child is wall-clock
+    # time, which jumps when the server's clock is corrected.
     def self.extract_recording_start_time(events_doc, logger)
-      # Preferred: explicit recording-start marker
       record_event = events_doc.xpath("//event[@eventname='RecordStatusEvent']").find do |e|
         e.xpath('status').text.strip == 'true'
       end
 
-      if record_event
-        ts = record_event.xpath('timestampUTC').text.to_i
-        if ts > 0
-          logger.info("Recording start from RecordStatusEvent timestampUTC: #{ts}")
-          return ts
-        end
+      ts = record_event && record_event['timestamp'].to_i
+      if ts && ts > 0
+        logger.info("Recording start from RecordStatusEvent timestamp: #{ts}")
+        return ts
       end
 
-      # Fallback: first event in events.xml that has a timestampUTC child element.
-      # NOTE: the `timestamp` attribute on events is ms since the BBB server started
-      # (not Unix epoch), so we must use timestampUTC for a consistent time reference.
-      events_doc.xpath("//event").each do |e|
-        ts = e.at_xpath('timestampUTC')&.text.to_i
-        if ts && ts > 0
-          logger.info("Recording start from first event with timestampUTC: #{ts}")
-          return ts
-        end
+      ts = BigBlueButton::Events.first_event_timestamp(events_doc)
+      if ts && ts > 0
+        logger.info("Recording start from first event timestamp: #{ts}")
+        return ts
       end
 
-      logger.warn("Could not determine recording start from timestampUTC in events.xml")
+      logger.warn("Could not determine recording start from the event timestamps in events.xml")
       nil
     end
 
@@ -1849,7 +1873,61 @@ module Extractors
     # Event names used across different BBB versions for public chat messages
     CHAT_EVENT_NAMES = %w[GroupChatMessageBroadcastEvent PublicChatEvent].freeze
 
-    def self.extract(events_doc, recording_start_ms, logger, recording_intervals: [])
+    # Public chat as [{ timestamp_ms:, sender:, message: }], times as positions
+    # in the recording with its pauses removed.
+    #
+    # Uses BigBlueButton::Events.get_chat_events when the BBB core library has
+    # it, so the summary follows the same rules as the other recording formats:
+    # anonymized senders (bbb-anonymize-chat), deleted messages and their
+    # replies gone, edited messages with their final text. A cleared chat is
+    # left out as well: clearing is a moderator removing the messages.
+    #
+    # Falls back to reading the events directly (none of the above) when the
+    # helper is missing or fails, as with the dev shim or an older BBB.
+    def self.extract(events_doc, recording_start_ms, logger, recording_intervals: [], bbb_props: {})
+      messages = extract_with_library(events_doc, logger, bbb_props)
+      return messages if messages
+
+      extract_from_events(events_doc, recording_start_ms, logger, recording_intervals: recording_intervals)
+    end
+
+    def self.extract_with_library(events_doc, logger, bbb_props)
+      events = BigBlueButton::Events
+      return nil unless events.respond_to?(:get_chat_events) && events.respond_to?(:first_event_timestamp) &&
+                        events.respond_to?(:last_event_timestamp)
+
+      first = events.first_event_timestamp(events_doc)
+      last  = events.last_event_timestamp(events_doc)
+      return nil if first.nil? || last.nil?
+
+      # The helper stops before an event at the end time; +1 keeps a message
+      # sent in the last millisecond.
+      chats = events.get_chat_events(events_doc, first, last + 1, bbb_props || {})
+      cleared = chats.count { |c| c[:out] }
+      messages = chats.reject { |c| c[:out] }.filter_map do |chat|
+        text = html_to_text(chat[:message])
+        next if text.empty? || chat[:in].nil?
+
+        { timestamp_ms: chat[:in].to_i, sender: chat[:sender].to_s, message: text }
+      end
+      messages.sort_by! { |m| m[:timestamp_ms] }
+
+      logger.info("Extracted #{messages.size} public chat message(s) with the BBB library" \
+                  "#{cleared.positive? ? " (#{cleared} cleared message(s) left out)" : ''}")
+      messages
+    rescue StandardError => e
+      logger.warn("BBB library chat extraction failed (#{e.class}: #{e.message}); reading chat events directly")
+      nil
+    end
+
+    # Chat messages are stored as HTML. Returns their text: block ends become
+    # spaces, tags go, entities are decoded.
+    def self.html_to_text(html)
+      spaced = html.to_s.gsub(%r{<br\s*/?>|</p>|</div>|</li>}i, ' ')
+      Nokogiri::HTML.fragment(spaced).text.gsub(/[[:space:]]+/, ' ').strip
+    end
+
+    def self.extract_from_events(events_doc, recording_start_ms, logger, recording_intervals: [])
       # Build userId → display name map
       user_names = {}
       events_doc.xpath("//event[@eventname='ParticipantJoinEvent']").each do |event|
@@ -1863,20 +1941,21 @@ module Extractors
       CHAT_EVENT_NAMES.each do |event_name|
         events_doc.xpath("//event[@eventname='#{event_name}']").each do |event|
           sender_id     = event.at_xpath('senderId')&.text.to_s.strip
-          timestamp_utc = event.at_xpath('timestampUTC')&.text.to_i
+          event_ts      = event['timestamp'].to_i
           raw_message   = event.at_xpath('message')&.text.to_s
 
-          next if sender_id.empty? || timestamp_utc == 0
+          next if sender_id.empty? || event_ts == 0
 
           plain_message = strip_html(raw_message).strip
           next if plain_message.empty?
 
           # Compute pause-adjusted playback position.
-          # Fallback: simple UTC offset when no recording intervals are available.
+          # Fallback: offset from the recording start when no recording
+          # intervals are available. Both are `timestamp` attributes.
           playback_ms = if recording_intervals.empty?
-            timestamp_utc - recording_start_ms
+            event_ts - recording_start_ms
           else
-            get_playback_offset_ms(event['timestamp'].to_i, recording_intervals)
+            get_playback_offset_ms(event_ts, recording_intervals)
           end
           next if playback_ms.nil?
 
@@ -1892,11 +1971,9 @@ module Extractors
       messages.uniq! { |m| [m[:sender], m[:message], m[:timestamp_ms]] }
       messages.sort_by! { |m| m[:timestamp_ms] }
 
-      logger.info("Extracted #{messages.size} public chat message(s)")
+      logger.info("Extracted #{messages.size} public chat message(s) from the events (no anonymization, deletions or edits)")
       messages
     end
-
-    private
 
     def self.strip_html(html)
       # Nokogiri decodes XML entities when reading .text, so raw_message may
@@ -2291,31 +2368,6 @@ def build_metadata_xml(meeting_id, events_doc, raw_archive_dir)
   Nokogiri::XML(metadata.to_xml) { |x| x.noblanks }
 end
 
-# Recursively merges +override+ into +base+, combining nested hashes key-by-key
-# so that only the keys present in +override+ are changed.
-def deep_merge_hashes(base, override)
-  base.merge(override) do |_key, base_val, override_val|
-    if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-      deep_merge_hashes(base_val, override_val)
-    else
-      override_val
-    end
-  end
-end
-
-# Loads the ai-summary format config from +path+ and applies an optional
-def load_format_config(path)
-  cfg = YAML.safe_load(File.read(path)) || {}
-
-  override_path = '/etc/bigbluebutton/ai-summary.yml'
-  if File.exist?(override_path)
-    override = YAML.safe_load(File.read(override_path)) || {}
-    cfg = deep_merge_hashes(cfg, override)
-  end
-
-  cfg
-end
-
 # Parse command line options
 opts = Optimist::options do
   opt :meeting_id, "Meeting id to archive", :default => '58f4a6b3-cd07-444d-8564-59116cb53974', :type => String
@@ -2324,7 +2376,7 @@ end
 meeting_id = opts[:meeting_id]
 
 props        = BigBlueButton.read_props
-format_props = load_format_config('ai-summary.yml')
+format_props = AiSummaryConfig.format_config
 
 include_chat_in_discussion      = format_props.fetch('include_chat_in_discussion', true)
 transcript_group_gap_ms         = (format_props.fetch('transcript_group_gap_seconds', 5).to_f * 1000).to_i
@@ -2433,7 +2485,7 @@ unless FileTest.directory?(target_dir)
     recording_intervals = Extractors::EventsExtractor.extract_start_stop_recording_intervals(events_doc)
     chat_messages = if recording_start_ms
       Extractors::ChatExtractor.extract(events_doc, recording_start_ms, BigBlueButton.logger,
-                                        recording_intervals: recording_intervals)
+                                        recording_intervals: recording_intervals, bbb_props: props)
     else
       BigBlueButton.logger.warn("Skipping chat extraction: could not determine recording_start_ms")
       []
@@ -2516,7 +2568,10 @@ unless FileTest.directory?(target_dir)
           h = total_s / 3600; m = (total_s % 3600) / 60; s = total_s % 60
           discussion_timeline << { type: :chat, timestamp_ms: msg[:timestamp_ms],
                                    display_time: format('%02d:%02d:%02d.%03d', h, m, s, ms % 1000),
-                                   sender: msg[:sender], message: msg[:message] }
+                                   sender: msg[:sender],
+                                   # Markdown passes HTML through, so text a participant
+                                   # typed must not reach the document as markup.
+                                   message: msg[:message].gsub('&', '&amp;').gsub('<', '&lt;').gsub('>', '&gt;') }
         end
       end
       discussion_timeline.sort_by! { |item| item[:timestamp_ms] }

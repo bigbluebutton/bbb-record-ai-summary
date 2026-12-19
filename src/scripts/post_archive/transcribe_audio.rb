@@ -49,6 +49,9 @@ require 'fileutils'
 require 'logger'
 require 'timeout'
 require 'nokogiri'
+require(%w[../../lib/ai-summary/config.rb ../../ai-summary/lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 # --- Metrics ----------------------------------------------------------------
 # See the matching block in ai-summary/process/ai-summary.rb. One self-contained
@@ -122,45 +125,10 @@ def get_normalized_transcriber_paths(raw)
   end
 end
 
-def deep_merge_hashes(base, override)
-  base.merge(override) do |_key, base_val, override_val|
-    if base_val.is_a?(Hash) && override_val.is_a?(Hash)
-      deep_merge_hashes(base_val, override_val)
-    else
-      override_val
-    end
-  end
-end
-
-# Loads transcription.yml
-def load_transcription_config
-  production = File.expand_path(__dir__) == '/usr/local/bigbluebutton/core/scripts/post_archive'
-  yml_path = if production
-    '/usr/local/bigbluebutton/core/lib/transcription/transcription.yml'
-  else
-    File.expand_path('../../transcription/transcription.yml', __dir__)
-  end
-
-  config = File.exist?(yml_path) ? (YAML.safe_load(File.read(yml_path)) || {}) : {}
-
-  override_path = '/etc/bigbluebutton/post-archive-transcription.yml'
-  if File.exist?(override_path)
-    override = YAML.safe_load(File.read(override_path)) || {}
-    config = deep_merge_hashes(config, override)
-  end
-
-  config
-end
-
 # enabled_by_default from ai-summary.yml (with its /etc override). Defaults to
 # true when the file or the key is missing.
 def ai_summary_enabled_by_default
-  production = File.expand_path(__dir__) == '/usr/local/bigbluebutton/core/scripts/post_archive'
-  path = production ? '/usr/local/bigbluebutton/core/scripts/ai-summary.yml' : File.expand_path('../../ai-summary/ai-summary.yml', __dir__)
-  config = File.exist?(path) ? (YAML.safe_load(File.read(path)) || {}) : {}
-  override_path = '/etc/bigbluebutton/ai-summary.yml'
-  config = deep_merge_hashes(config, YAML.safe_load(File.read(override_path)) || {}) if File.exist?(override_path)
-  config.fetch('enabled_by_default', true) != false
+  AiSummaryConfig.format_config.fetch('enabled_by_default', true) != false
 end
 
 # Same rule as ai_summary_enabled? in process/ai-summary.rb: the
@@ -354,11 +322,7 @@ def resolve_active_backends(providers, output_log: nil)
     active
   else
     # Fall back to the bundled whisper_cpp.rb provider
-    whisper_script = if File.expand_path(__dir__) == '/usr/local/bigbluebutton/core/scripts/post_archive'
-      '/usr/local/bigbluebutton/core/lib/transcription/whisper_cpp.rb'
-    else
-      File.expand_path('../../transcription/whisper_cpp.rb', __dir__)
-    end
+    whisper_script = AiSummaryConfig.provider_script('whisper_cpp.rb')
 
     candidate = CustomScriptBackend.new(whisper_script, output_log: output_log)
     unless candidate.available?
@@ -460,21 +424,13 @@ opts = Optimist::options do
   opt :meeting_id, 'Meeting id', type: String
 end
 
-transcription_props = load_transcription_config
+transcription_props = AiSummaryConfig.transcription_config
 
 meeting_id = opts[:meeting_id]
 Optimist::die :meeting_id, 'is required' if meeting_id.nil? || meeting_id.strip.empty?
 
-if File.expand_path(__dir__) == File.join(BigBlueButton.rap_scripts_path, 'post_archive')
-  bbb_props     = BigBlueButton.read_props
-  log_dir       = bbb_props['log_dir'] || '/var/log/bigbluebutton'
-  recording_dir = bbb_props['recording_dir'] || '/var/bigbluebutton/recording'
-else
-  # Dev environment — read from project config (two levels up from src/post_archive/)
-  dev_config    = YAML.safe_load(File.read(File.expand_path('../../config/bigbluebutton.yml', __dir__)))
-  log_dir       = dev_config['log_dir']
-  recording_dir = dev_config['recording_dir']
-end
+log_dir       = AiSummaryConfig.log_dir
+recording_dir = AiSummaryConfig.recording_dir
 
 FileUtils.mkdir_p(log_dir) if log_dir
 log_path = "#{log_dir}/post_archive-transcribe-#{meeting_id}.log"

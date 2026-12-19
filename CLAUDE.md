@@ -51,7 +51,7 @@ See ARCHITECTURE.md for the wiring into `/etc/bigbluebutton/recording/recording.
 
 ## Configuration
 
-There are exactly **two** config files, both tracked in git with safe defaults, both supporting **deep-merged** operator overrides in `/etc/bigbluebutton/` (only keys present in the override change; nested sections not mentioned are preserved):
+All scripts load configuration through `AiSummaryConfig` (`src/ai-summary/lib/config.rb`). There are exactly **two** config files, both tracked in git with safe defaults, both supporting **deep-merged** operator overrides in `/etc/bigbluebutton/` (only keys present in the override change; nested sections not mentioned are preserved):
 
 | Config | Override | Contents |
 |---|---|---|
@@ -69,16 +69,16 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | Extractor | Description |
 |---|---|
 | `AttendeesExtractor` | Unique participant names from `ParticipantJoinEvent` |
-| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}` with sanitized CSS |
+| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}`. The HTML is the export's body passed through `NotesScrubber`, a Loofah allow-list (formatting elements, `http`/`https`/`mailto` links, no `style`); the page styles it under `#notes-content` |
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
 | `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
 | `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
-| `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
+| `ChatExtractor` | Public chat via `BigBlueButton::Events.get_chat_events` (anonymization, deleted/edited/cleared messages honoured); falls back to reading `GroupChatMessageBroadcastEvent`/`PublicChatEvent` directly when the helper is missing |
 
-`TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), uses `BigBlueButton::Events.first_event_timestamp` as recording start, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
+`TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), takes the recording start from the first recording-on `RecordStatusEvent` (else `BigBlueButton::Events.first_event_timestamp`), computes every offset from the events' monotonic `timestamp` attribute and never from `timestampUTC`, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
 
 **Templates** (`src/ai-summary/templates/`): `ai-summary.md.erb` and `ai-summary.html.erb`. The HTML template holds markup only: its stylesheet, script and icons are files under `templates/assets/` (`ai-summary.css`, `ai-summary.js`, `icons/*.svg`, sources and licences in `icons/README.md`) that the `asset` and `icon` helpers inline at render time, so the published page stays one file. `ai-summary.json` (BlockNote blocks for La Suite Docs) is built by the `DocsBlocksBuilder` class in the process script, not by a template. All UI strings come from `templates/locales/<locale>.json` (`en`, `fr`, `pt`), selected by the `locale:` config key; `auto` (the default) follows the summary language, `llm.language` when it names a language, or else the transcription-detected language (falls back to `en`) and exposed to templates as `@strings`. The template path resolves from `playback_dir` (production: `/usr/local/bigbluebutton/core/playback/ai-summary/`).
 
@@ -102,7 +102,7 @@ Every provider script implements the same CLI contract:
 ```
 
 Providers in `src/scripts/transcription/`:
-- `openai_whisper.rb` — OpenAI Whisper API; 25 MB chunk limit; segment quality filter from `no_speech_prob`/`compression_ratio`
+- `openai_whisper.rb` — OpenAI Whisper API; chunks uploaded as FLAC (`openai.upload_format`), a chunk over the 25 MB limit is uploaded in parts cut at pauses; segment quality filter from `no_speech_prob`/`compression_ratio`
 - `albert_whisper.rb` — Albert (French gov) API; language from `meta_recording-transcription-language` metadata → config → env; optional VAD via `node-vad`, with forced VAD re-check on suspiciously short transcriptions
 - `whisper_cpp.rb` — local whisper.cpp fallback
 - `openai_whisper_{main,precise,inclusive,contextual,multilingual}.rb` — **scenario wrappers**: each sets `WHISPER_*`/`OPENAI_*` env-var presets tuned for a use case (already-set env vars win), then `load`s `openai_whisper.rb`
@@ -112,14 +112,14 @@ Providers in `src/scripts/transcription/`:
 
 Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` returns `ClaudeClient`, `OpenAIClient`, `AlbertClient`, or `DisabledClient` (no-op) based on `llm.provider`. `prompt_addition` is appended to the system prompt and is sourced from the `bbb-ai-summary-prompt-addition` meeting metadata key. The `bbb-ai-summary-enabled` meeting metadata key (else the root `enabled_by_default`) switches the whole pipeline on or off per meeting: `transcribe_audio.rb` skips transcription and the process stage writes the `no-content` marker with `reason=disabled`. `llm.language` forces the summary output language; `auto` (the shipped default) or unset means the language of the meeting (transcription-detected, else left to the LLM).
 
-**Production-only**: the client raises when `__dir__` is outside `/usr/local/bigbluebutton/core` — the dev harness satisfies this by symlinking `llm_client.rb` under the BBB core tree.
+**Config loading** is shared: `src/ai-summary/lib/config.rb` (`AiSummaryConfig`, installed next to `llm_client.rb`) is the only place that merges the `/etc` overrides (`format_config`, `transcription_config`) and looks up `log_dir` / `recording_dir`. It finds the shipped files relative to itself, installed layout first and source layout second, so no script checks whether it runs in production.
 
 ## Key Implementation Details
 
 - Process script receives `<meeting_id>`; publish script receives `<meeting_id>-ai-summary`
 - Status files: `recording/status/processed/<meeting_id>-ai-summary.done`, `recording/status/published/<meeting_id>-ai-summary.done|.fail`
 - Scripts require the BBB core library `/usr/local/bigbluebutton/core/lib/recordandplayback` (real on a BBB server, shim from `dev/lib/` otherwise)
-- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
+- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, `loofah`, plus optional `anthropic`/`openai`
 
 ## Logging
 

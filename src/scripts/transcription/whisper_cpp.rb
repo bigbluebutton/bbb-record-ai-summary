@@ -102,18 +102,7 @@ die "Events XML not found: #{events_xml}"  unless File.exist?(events_xml)
 # Logger setup — mirrors albert_whisper.rb
 meeting_id = File.basename(File.dirname(File.expand_path(events_xml)))
 
-BBB_LIB_TRANSCRIPTION_DIR = '/usr/local/bigbluebutton/core/lib/transcription'.freeze
-BBB_SCRIPTS_DIR           = '/usr/local/bigbluebutton/core/scripts'.freeze
-bbb_props_path            = "#{BBB_SCRIPTS_DIR}/bigbluebutton.yml"
-
-log_dir = if File.expand_path(__dir__) == BBB_LIB_TRANSCRIPTION_DIR && File.exist?(bbb_props_path)
-  bbb_props = YAML.safe_load(File.read(bbb_props_path)) || {}
-  bbb_props['log_dir'] || '/var/log/bigbluebutton'
-else
-  dev_cfg_path = File.expand_path('../../config/bigbluebutton.yml', __dir__)
-  dev_cfg = File.exist?(dev_cfg_path) ? (YAML.safe_load(File.read(dev_cfg_path)) || {}) : {}
-  dev_cfg['log_dir'] || '/tmp'
-end
+log_dir = AiSummaryConfig.log_dir
 
 FileUtils.mkdir_p(log_dir)
 $stdout.sync = true
@@ -136,7 +125,8 @@ info "Model : #{model}"
 livekit = ENV.fetch('BBB_AUDIO_BACKEND', 'livekit') != 'freeswitch'
 result  = TranscriptionUtils.prepare_audio_chunks(audio_file, events_xml,
                                                   livekit:      livekit,
-                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS)
+                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS,
+                                                  work_dir:     TranscriptionUtils.default_work_dir(output_json))
 die "Audio conversion failed — ffmpeg is required." if result.nil?
 
 info "Audio: #{File.basename(audio_file)} (#{(File.size(result[:work_file]) / 1024.0).round(1)} KB)"

@@ -22,8 +22,14 @@
     if (btn) btn.innerHTML = isDark() ? `${ICONS.sun} ${I18N.lightMode}` : `${ICONS.moon} ${I18N.darkMode}`;
   }
 
-  const saved = localStorage.getItem('theme');
-  if (saved) html.setAttribute('data-theme', saved);
+  // localStorage is shared by everything served from this host (the BBB
+  // client, other playback formats), so the key carries this page's name.
+  // Storage can be unavailable (private mode, blocked): the toggle then
+  // works for the visit and is not remembered.
+  const THEME_KEY = 'bbb-ai-summary:theme';
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* not available */ }
+  if (saved === 'light' || saved === 'dark') html.setAttribute('data-theme', saved);
   html.classList.toggle('dark', isDark());
   updateBtn();
 
@@ -31,7 +37,7 @@
     const next = isDark() ? 'light' : 'dark';
     html.setAttribute('data-theme', next);
     html.classList.toggle('dark', next === 'dark');
-    localStorage.setItem('theme', next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* not available */ }
     updateBtn();
   });
 })();
@@ -144,15 +150,3 @@ function renderTimeline() {
 
 window.renderTimeline = renderTimeline;
 renderTimeline();
-
-// Smooth scroll for TOC links
-document.querySelectorAll('a[href^="#"]').forEach(a => {
-  a.addEventListener('click', (e) => {
-    const el = document.querySelector(a.getAttribute('href'));
-    if (el) {
-      e.preventDefault();
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      history.pushState(null, '', a.getAttribute('href'));
-    }
-  });
-});

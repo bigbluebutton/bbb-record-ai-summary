@@ -40,6 +40,11 @@
 require 'nokogiri'
 require 'securerandom'
 require 'fileutils'
+require 'tmpdir'
+# Installed next to lib/ai-summary; in the source tree under src/ai-summary/lib.
+require(%w[../ai-summary/config.rb ../../ai-summary/lib/config.rb]
+          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
 
 module TranscriptionUtils
   MERGE_GAP_MS = 2_000
@@ -134,15 +139,77 @@ module TranscriptionUtils
     true
   end
 
-  # Converts audio to 16 kHz mono WAV required by whisper-based APIs.
+  # Name of the directory, next to a provider's output file, that holds the
+  # working audio of the runs in progress.
+  WORK_DIR_NAME = '.work'.freeze
+  RUN_DIR_PATTERN = /\Arun_(\d+)_\h+\z/.freeze
+
+  # Where a provider keeps its working audio: beside its output file, so it is
+  # on the recording volume and not on a small temp filesystem. One hour of one track is
+  # about 115 MB as WAV, and as much again in chunks.
+  def self.default_work_dir(output_file)
+    File.join(File.dirname(File.expand_path(output_file)), WORK_DIR_NAME)
+  end
+
+  # Creates the directory for this run's working audio under +work_dir+ (the
+  # system temp directory when nil). It is removed when the process exits,
+  # also after an error or a timeout (SIGTERM); what a killed run left behind
+  # is removed by the next run.
+  def self.create_run_dir(work_dir)
+    base = work_dir || File.join(Dir.tmpdir, 'bbb-transcription')
+    FileUtils.mkdir_p(base)
+    remove_stale_run_dirs(base)
+
+    run_dir = File.join(base, "run_#{Process.pid}_#{SecureRandom.hex(6)}")
+    FileUtils.mkdir_p(run_dir)
+    owner = Process.pid
+    at_exit { remove_run_dir(run_dir) if Process.pid == owner }
+    run_dir
+  end
+
+  # Removes run directories whose process is gone.
+  def self.remove_stale_run_dirs(base)
+    Dir.children(base).each do |name|
+      match = RUN_DIR_PATTERN.match(name)
+      next unless match && !process_alive?(match[1].to_i)
+
+      log_info "Removing working audio left by an earlier run: #{name}"
+      FileUtils.rm_rf(File.join(base, name))
+    end
+  rescue SystemCallError => e
+    log_info "Could not clean #{base}: #{e.message}"
+  end
+
+  def self.process_alive?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  rescue Errno::EPERM
+    true
+  end
+
+  # Removes one run directory, and its parent when that is left empty.
+  def self.remove_run_dir(run_dir)
+    return unless run_dir && RUN_DIR_PATTERN.match?(File.basename(run_dir))
+
+    FileUtils.rm_rf(run_dir)
+    parent = File.dirname(run_dir)
+    Dir.rmdir(parent) if Dir.exist?(parent) && Dir.empty?(parent)
+  rescue SystemCallError
+    # another run is using the parent, or it is already gone
+  end
+
+  # Converts audio to 16 kHz mono WAV required by whisper-based APIs, written
+  # into +run_dir+.
   # Returns [path_to_use, temp_path_to_delete_later].
   # temp_path is nil when the original file is already a WAV or MP3.
   # Returns [nil, nil] on ffmpeg failure.
-  def self.convert_to_wav(audio_file)
+  def self.convert_to_wav(audio_file, run_dir)
     ext = File.extname(audio_file).downcase.delete('.')
     return [audio_file, nil] if %w[mp3 wav].include?(ext)
 
-    temp_wav = "/tmp/transcription_#{Process.pid}_#{SecureRandom.hex(6)}.wav"
+    temp_wav = File.join(run_dir, 'audio.wav')
     log_info "Converting #{ext} → WAV: #{File.basename(audio_file)}"
     ok = system(
       'ffmpeg', '-y', '-i', audio_file,
@@ -250,6 +317,8 @@ module TranscriptionUtils
   #                            min_speech_ms:   (Int)   default VAD_MIN_SPEECH_MS
   #                            max_duration_ms: (Int)   default VAD_MAX_DURATION_MS
   #                          Chunks that fail VAD are deleted and excluded from the result.
+  #   work_dir:     (String or nil) — where the working audio of this run is kept; see
+  #                          default_work_dir. nil = the system temp directory.
   #
   # Returns a hash:
   #   {
@@ -261,9 +330,14 @@ module TranscriptionUtils
   #
   # Returns nil if audio conversion fails.
   # Returns a result with chunks: [] if no speech cues are found (silent audio).
-  def self.prepare_audio_chunks(audio_file, events_xml, livekit: nil, merge_gap_ms: MERGE_GAP_MS, vad: {})
-    work_file, temp_wav = convert_to_wav(audio_file)
-    return nil if work_file.nil?
+  def self.prepare_audio_chunks(audio_file, events_xml, livekit: nil, merge_gap_ms: MERGE_GAP_MS, vad: {},
+                                work_dir: nil)
+    run_dir = create_run_dir(work_dir)
+    work_file, temp_wav = convert_to_wav(audio_file, run_dir)
+    if work_file.nil?
+      remove_run_dir(run_dir)
+      return nil
+    end
 
     vad_enabled         = vad.fetch(:enabled, false)
     vad_threshold       = vad.fetch(:threshold, 0.05).to_f
@@ -300,7 +374,7 @@ module TranscriptionUtils
       end
     end
 
-    chunks_dir = "/tmp/transcription_chunks_#{Process.pid}_#{SecureRandom.hex(6)}"
+    chunks_dir = File.join(run_dir, 'chunks')
     FileUtils.mkdir_p(chunks_dir)
 
     chunks = []
@@ -334,10 +408,12 @@ module TranscriptionUtils
     { work_file: work_file, temp_wav: temp_wav, chunks_dir: chunks_dir, chunks: chunks }
   end
 
-  # Removes the temp chunks directory and the converted WAV file (if any).
+  # Removes the temp chunks directory and the converted WAV file (if any),
+  # and the run directory that held them.
   def self.cleanup_chunks(chunks_dir, temp_wav)
     FileUtils.rm_rf(chunks_dir) if chunks_dir && Dir.exist?(chunks_dir)
     File.delete(temp_wav) if temp_wav && File.exist?(temp_wav)
+    remove_run_dir(File.dirname(chunks_dir)) if chunks_dir
   end
 
   # Returns the display name of the participant who owns the given audio track,
@@ -385,55 +461,56 @@ module TranscriptionUtils
   # ---------------------------------------------------------------------------
 
   # SFU/LiveKit: cues from AudioTrackPublishedEvent + ParticipantTalkingEvent for
-  # the specific user who owns the audio track. Timestamps from timestampUTC child
-  # element (nanosecond or millisecond precision depending on BBB version — offsets
-  # are computed as differences so the unit cancels out).
+  # the specific user who owns the audio track. Offsets are differences between
+  # the events' `timestamp` attributes: that clock is monotonic, where the
+  # timestampUTC child is wall-clock time and jumps when the server's clock is
+  # corrected.
   def self.extract_talking_cues_livekit(events_doc, audio_file)
     audio_basename  = File.basename(audio_file)
     cues            = []
     inside_track    = false
-    audio_start_utc = nil
+    audio_start_ts = nil
     user_id         = nil
-    cue_start_utc   = nil
+    cue_start_ts   = nil
 
     events_doc.xpath('//event').each do |ev|
       case ev['eventname']
       when 'AudioTrackPublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
         inside_track    = true
-        audio_start_utc = ev.at_xpath('timestampUTC')&.text.to_i
+        audio_start_ts = ev['timestamp'].to_i
         user_id         = ev.at_xpath('userId')&.text
 
       when 'AudioTrackUnpublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        if cue_start_utc
-          cues << { 'from' => cue_start_utc - audio_start_utc,
-                    'to'   => ev.at_xpath('timestampUTC')&.text.to_i - audio_start_utc,
+        if cue_start_ts
+          cues << { 'from' => cue_start_ts - audio_start_ts,
+                    'to'   => ev['timestamp'].to_i - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
         inside_track = false
 
       when 'ParticipantTalkingEvent'
         next unless inside_track && ev.at_xpath('participant')&.text == user_id
-        ts      = ev.at_xpath('timestampUTC')&.text.to_i
+        ts      = ev['timestamp'].to_i
         talking = ev.at_xpath('talking')&.text == 'true'
         if talking
-          cue_start_utc ||= ts
-        elsif cue_start_utc
-          cues << { 'from' => cue_start_utc - audio_start_utc, 'to' => ts - audio_start_utc,
+          cue_start_ts ||= ts
+        elsif cue_start_ts
+          cues << { 'from' => cue_start_ts - audio_start_ts, 'to' => ts - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
 
       when 'ParticipantMutedEvent'
         next unless inside_track && ev.at_xpath('participant')&.text == user_id
         next unless ev.at_xpath('muted')&.text == 'true'
-        if cue_start_utc
-          ts = ev.at_xpath('timestampUTC')&.text.to_i
-          cues << { 'from' => cue_start_utc - audio_start_utc, 'to' => ts - audio_start_utc,
+        if cue_start_ts
+          ts = ev['timestamp'].to_i
+          cues << { 'from' => cue_start_ts - audio_start_ts, 'to' => ts - audio_start_ts,
                     'speaker_id' => user_id }
-          cue_start_utc = nil
+          cue_start_ts = nil
         end
       end
     end
@@ -555,22 +632,22 @@ module TranscriptionUtils
   def self.extract_floor_cues_livekit(events_doc, audio_file)
     audio_basename  = File.basename(audio_file)
     cues            = []
-    audio_start_utc = nil
-    floor_start_utc = nil
+    audio_start_ts = nil
+    floor_start_ts = nil
 
     events_doc.xpath('//event').each do |ev|
       case ev['eventname']
       when 'AudioTrackPublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        audio_start_utc = ev.at_xpath('timestampUTC')&.text.to_i
-        floor_start_utc = audio_start_utc
+        audio_start_ts = ev['timestamp'].to_i
+        floor_start_ts = audio_start_ts
 
       when 'AudioTrackUnpublishedEvent'
         next unless File.basename(ev.at_xpath('filename')&.text.to_s) == audio_basename
-        if floor_start_utc && audio_start_utc
-          cues << { 'from' => floor_start_utc - audio_start_utc,
-                    'to'   => ev.at_xpath('timestampUTC')&.text.to_i - audio_start_utc }
-          floor_start_utc = nil
+        if floor_start_ts && audio_start_ts
+          cues << { 'from' => floor_start_ts - audio_start_ts,
+                    'to'   => ev['timestamp'].to_i - audio_start_ts }
+          floor_start_ts = nil
         end
       end
     end

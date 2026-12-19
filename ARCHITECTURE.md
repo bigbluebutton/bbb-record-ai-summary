@@ -143,8 +143,8 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 - Returns sorted unique array of participant names
 
 **`NotesExtractor`**
-- Reads `notes/notes.html`, strips HTML tags, counts words
-- Returns plain text content and word count
+- Reads `notes/notes.html`; returns the plain text (for the LLM and the markdown) and the HTML for the page
+- The HTML is the body of the export passed through `NotesScrubber`, a Loofah allow-list: formatting elements only, links limited to `http`, `https` and `mailto`, no `<style>` block and no `style` attribute. The page styles the notes itself (`#notes-content` rules in `ai-summary.html.erb`)
 
 **`PollsExtractor`**
 - XPath: `//event[@eventname='PollPublishedRecordEvent']`
@@ -153,7 +153,7 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 **`TranscriptExtractor`**
 - Reads `transcription.json` (canonical first-provider output); logs the `"provider"` field if present
 - Builds speaker-to-audio-file mapping from `AudioTrackPublishedEvent` in `events.xml`
-- Uses `BigBlueButton::Events.first_event_timestamp(events_doc)` for the recording start time
+- Takes the recording start from the first recording-on `RecordStatusEvent`, else `BigBlueButton::Events.first_event_timestamp(events_doc)`. All offsets (transcript, chat, talking cues) are differences between events' `timestamp` attributes, which are monotonic; `timestampUTC` is wall-clock time and is not used for offsets
 - Converts absolute UTC timestamps to recording-relative offsets for WebVTT
 - Segment-to-cue merging is handled by `build_segments_from_tracks` (private) and `create_transcription_cues`, splitting when:
   - Speaker changes
@@ -259,7 +259,7 @@ Both templates are ERB. The process script resolves the path from `playback_dir`
 - Collapsible transcript via `<details>`
 - Color-coded action item pills (`ok` = green, `warn` = orange)
 - Print-optimized CSS
-- JavaScript for print, transcript toggle, smooth scroll
+- JavaScript for print, theme toggle (remembered under the `bbb-ai-summary:theme` storage key) and transcript toggle; in-page links are plain anchors with CSS smooth scrolling
 
 The template holds markup only. Its stylesheet (`assets/ai-summary.css`), script (`assets/ai-summary.js`) and icons (`assets/icons/*.svg`, sources and licences in `assets/icons/README.md`) are separate files, inlined by the `asset` and `icon` helpers when the page is rendered, so the published `ai-summary.html` is still a single file that requests nothing else. Values the script needs from Ruby (`I18N`, `ICONS`, `CUES`, `CHAT`, `COPY_DATA`) are defined in a small data-only inline script.
 
@@ -343,6 +343,7 @@ audio/*.webm ──┐               │  │  │  ├── NotesExtractor
 | `process/ai-summary.rb` | `src/ai-summary/process/` | `.../scripts/process/` |
 | `publish/ai-summary.rb` | `src/ai-summary/publish/` | `.../scripts/publish/` |
 | `llm_client.rb` | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
+| `config.rb` (shared config loading) | `src/ai-summary/lib/` | `.../lib/ai-summary/` |
 | `ai-summary.md.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.html.erb` | `src/ai-summary/templates/` | `.../playback/ai-summary/` |
 | `ai-summary.yml` | `src/ai-summary/` | `.../scripts/ai-summary.yml` |
