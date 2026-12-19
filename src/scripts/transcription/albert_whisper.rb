@@ -40,7 +40,6 @@
 require 'net/http'
 require 'uri'
 require 'json'
-require 'securerandom'
 require 'yaml'
 require 'logger'
 require 'fileutils'
@@ -85,36 +84,26 @@ def log_error(msg)
   end
 end
 
-def text_field(boundary, name, value)
-  "--#{boundary}\r\n" \
-  "Content-Disposition: form-data; name=\"#{name}\"\r\n\r\n" \
-  "#{value}\r\n"
-end
-
 # Posts wav_path to the Albert API. Requests verbose_json so we get segment-level
 # timestamps (whisper-large-v3 supports them) instead of one blob per chunk.
 # Returns { text:, segments:, language: } or nil. segments may be empty if the
 # API returned only a flat transcription.
 def call_albert(wav_path, api_key, model, language, http)
-  boundary   = "----AlbertBoundary#{SecureRandom.hex(16)}"
-  body_parts = []
-  body_parts << text_field(boundary, 'model',           model)
-  body_parts << text_field(boundary, 'language',        language) if language
-  body_parts << text_field(boundary, 'response_format', 'verbose_json')
-  body_parts << text_field(boundary, 'temperature',     '0')
-  body_parts << "--#{boundary}\r\n" \
-                "Content-Disposition: form-data; name=\"file\"; " \
-                "filename=\"#{File.basename(wav_path)}\"\r\n" \
-                "Content-Type: application/octet-stream\r\n\r\n"
-  body_parts << File.binread(wav_path)
-  body_parts << "\r\n--#{boundary}--\r\n"
+  fields = [['model', model]]
+  fields << ['language', language] if language
+  fields << %w[response_format verbose_json]
+  fields << %w[temperature 0]
 
   req = Net::HTTP::Post.new(ENDPOINT_PATH)
   req['Authorization'] = "Bearer #{api_key}"
-  req['Content-Type']  = "multipart/form-data; boundary=#{boundary}"
-  req.body             = body_parts.map(&:b).join
 
-  response = http.request(req)
+  # Net::HTTP builds the multipart body and reads the audio from the open
+  # file, so the request is sent inside the block.
+  response = File.open(wav_path, 'rb') do |audio|
+    fields << ['file', audio, { filename: File.basename(wav_path), content_type: 'application/octet-stream' }]
+    req.set_form(fields, 'multipart/form-data')
+    http.request(req)
+  end
   unless response.is_a?(Net::HTTPSuccess)
     log_error "PROVIDER_ERROR Albert API HTTP #{response.code} for #{File.basename(wav_path)}: #{response.body.to_s[0, 200]}"
     return { api_error: true }
@@ -228,7 +217,8 @@ livekit = ENV.fetch('BBB_AUDIO_BACKEND', 'livekit') != 'freeswitch'
 result = TranscriptionUtils.prepare_audio_chunks(audio_file, events_xml,
                                                  livekit:      livekit,
                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS,
-                                                 vad:          vad_opts)
+                                                 vad:          vad_opts,
+                                                 work_dir:     TranscriptionUtils.default_work_dir(output_json))
 die "Audio conversion failed — ffmpeg is required for non-mp3/wav files." if result.nil?
 
 info "Audio: #{File.basename(audio_file)} (#{(File.size(result[:work_file]) / 1024.0).round(1)} KB)"

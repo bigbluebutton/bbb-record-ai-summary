@@ -125,7 +125,8 @@ info "Model : #{model}"
 livekit = ENV.fetch('BBB_AUDIO_BACKEND', 'livekit') != 'freeswitch'
 result  = TranscriptionUtils.prepare_audio_chunks(audio_file, events_xml,
                                                   livekit:      livekit,
-                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS)
+                                                  merge_gap_ms: TranscriptionUtils::MERGE_GAP_MS,
+                                                  work_dir:     TranscriptionUtils.default_work_dir(output_json))
 die "Audio conversion failed — ffmpeg is required." if result.nil?
 
 info "Audio: #{File.basename(audio_file)} (#{(File.size(result[:work_file]) / 1024.0).round(1)} KB)"
