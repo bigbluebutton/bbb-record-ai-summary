@@ -55,9 +55,9 @@
 #
 
 require 'net/http'
+require 'open3'
 require 'uri'
 require 'json'
-require 'securerandom'
 require 'yaml'
 require 'logger'
 require 'fileutils'
@@ -65,6 +65,16 @@ require_relative 'transcription_utils'
 
 DEFAULT_MODEL = 'whisper-1'.freeze
 MAX_BYTES     = 25 * 1024 * 1024  # OpenAI hard limit per request
+# Audio formats a chunk can be uploaded in. FLAC is lossless and about half
+# the size of the 16 kHz WAV the chunks are cut as; Ogg/Opus is about a tenth.
+UPLOAD_FORMATS = {
+  'wav'  => nil,
+  'flac' => ['-c:a', 'flac'],
+  'ogg'  => ['-c:a', 'libopus', '-b:a', '32k', '-application', 'voip']
+}.freeze
+DEFAULT_UPLOAD_FORMAT = 'flac'.freeze
+# How far from an even cut point to look for a pause to cut in.
+SPLIT_SEARCH_MS = 10_000
 
 # Only diarizing transcription models (e.g. gpt-4o-transcribe-diarize) accept and
 # act on known_speaker_names[]. whisper-1 and the gpt-4o-*-transcribe models
@@ -144,13 +154,109 @@ def log_error(msg)
   end
 end
 
-def text_field(boundary, name, value)
-  "--#{boundary}\r\n" \
-  "Content-Disposition: form-data; name=\"#{name}\"\r\n\r\n" \
-  "#{value}\r\n"
+# Upload size limit. OPENAI_MAX_UPLOAD_BYTES lowers it, to exercise the
+# splitting of long chunks without half an hour of audio.
+def max_upload_bytes
+  override = ENV['OPENAI_MAX_UPLOAD_BYTES'].to_i
+  override.positive? ? [override, MAX_BYTES].min : MAX_BYTES
 end
 
-# Posts a single WAV chunk to the OpenAI Whisper API.
+def run_ffmpeg(*args)
+  system('ffmpeg', '-y', '-nostdin', *args, %i[out err] => '/dev/null')
+end
+
+# Writes +wav_path+ (or the slice from_ms..to_ms of it) in +format+ next to it.
+# Returns the new path, or nil when ffmpeg fails.
+def encode_for_upload(wav_path, format, from_ms: nil, to_ms: nil, suffix: '')
+  codec = UPLOAD_FORMATS[format]
+  slice = from_ms ? ['-ss', (from_ms / 1000.0).to_s, '-t', ((to_ms - from_ms) / 1000.0).to_s] : []
+  return wav_path if codec.nil? && slice.empty?
+
+  out = "#{wav_path.sub(/\.[^.\/]+\z/, '')}#{suffix}.#{format}"
+  ok = run_ffmpeg(*slice, '-i', wav_path, '-ar', '16000', '-ac', '1', *(codec || ['-c:a', 'pcm_s16le']), out)
+  ok && File.exist?(out) && File.size(out).positive? ? out : nil
+end
+
+# The middle of the pause nearest to +at_ms+ in +wav_path+, searched within
+# +search_ms+ on each side, so a long chunk is cut between words when it can
+# be. Returns +at_ms+ when there is no pause nearby.
+def nearest_pause_ms(wav_path, at_ms, search_ms = SPLIT_SEARCH_MS)
+  return at_ms unless search_ms.positive?
+
+  from_ms = [at_ms - search_ms, 0].max
+  out, = Open3.capture2e('ffmpeg', '-nostdin', '-ss', (from_ms / 1000.0).to_s, '-t', (2 * search_ms / 1000.0).to_s,
+                         '-i', wav_path, '-af', 'silencedetect=noise=-35dB:d=0.25', '-f', 'null', '-')
+  starts = out.scan(/silence_start: (-?[\d.]+)/).flatten.map(&:to_f)
+  ends   = out.scan(/silence_end: ([\d.]+)/).flatten.map(&:to_f)
+  pauses = starts.zip(ends).filter_map { |a, b| b && from_ms + ((a + b) / 2 * 1000).round }
+  pauses.min_by { |ms| (ms - at_ms).abs } || at_ms
+rescue StandardError
+  at_ms
+end
+
+# The files to upload for one WAV chunk of +duration_ms+: the whole chunk in
+# +format+ when that fits the upload limit, otherwise consecutive pieces of it,
+# cut at pauses. Returns [{ path:, offset_ms:, duration_ms: }] (offsets within
+# the chunk) or nil when the chunk cannot be made to fit.
+def upload_parts(wav_path, duration_ms, format)
+  whole = encode_for_upload(wav_path, format)
+  if whole.nil?
+    log_warn "Could not encode chunk as #{format}; uploading WAV"
+    whole = wav_path
+    format = 'wav'
+  end
+  return [{ path: whole, offset_ms: 0, duration_ms: duration_ms }] if File.size(whole) <= max_upload_bytes
+
+  count = (File.size(whole) / (max_upload_bytes * 0.9)).ceil
+  4.times do |attempt|
+    # Look for a pause no further than a quarter of a piece from the even cut,
+    # so the pieces stay close to the same size; the last attempt cuts evenly.
+    search_ms = attempt == 3 ? 0 : [SPLIT_SEARCH_MS, duration_ms / count / 4].min
+    cuts = (1...count).map { |i| nearest_pause_ms(wav_path, duration_ms * i / count, search_ms) }
+    bounds = ([0] + cuts + [duration_ms]).uniq.sort
+    parts = bounds.each_cons(2).each_with_index.map do |(from, to), i|
+      path = encode_for_upload(wav_path, format, from_ms: from, to_ms: to, suffix: format('_part%02d', i))
+      path && { path: path, offset_ms: from, duration_ms: to - from }
+    end
+    return parts if parts.all? && parts.all? { |part| File.size(part[:path]) <= max_upload_bytes }
+
+    count *= 2
+  end
+  nil
+end
+
+# Transcribes one WAV chunk: uploads it compressed, in pieces when it is over
+# the upload limit, and returns one result in the shape of call_openai. A long
+# chunk used to be skipped; now every part of it is sent.
+def transcribe_chunk(wav_path, api_key, language, http, upload_format:, chunk_offset_ms:, chunk_duration_ms:,
+                     prompt: nil, **options)
+  parts = upload_parts(wav_path, chunk_duration_ms, upload_format)
+  if parts.nil?
+    log_warn "Chunk at #{chunk_offset_ms}ms could not be split under the upload limit: counted as failed"
+    return { segments: [], raw_count: 0, sum_logprob: 0.0, sum_no_speech_prob: 0.0, api_error: true, detected_language: nil }
+  end
+  info "  → long chunk: uploading in #{parts.size} parts" if parts.size > 1
+
+  merged = { segments: [], raw_count: 0, sum_logprob: 0.0, sum_no_speech_prob: 0.0, api_error: false, detected_language: nil }
+  part_prompt = prompt
+  parts.each do |part|
+    result = call_openai(part[:path], api_key, language, http,
+                         chunk_offset_ms: chunk_offset_ms + part[:offset_ms],
+                         chunk_duration_ms: part[:duration_ms], prompt: part_prompt, **options)
+    merged[:segments].concat(result[:segments])
+    merged[:raw_count]          += result[:raw_count]
+    merged[:sum_logprob]        += result[:sum_logprob]
+    merged[:sum_no_speech_prob] += result[:sum_no_speech_prob]
+    merged[:api_error]         ||= result[:api_error]
+    merged[:detected_language] ||= result[:detected_language]
+    # The next part continues mid-speech: give it the end of this one as context.
+    text = result[:segments].map { |seg| seg['text'] }.join(' ').strip
+    part_prompt = [prompt, text[-200..] || text].compact.join(' ') unless text.empty?
+  end
+  merged
+end
+
+# Posts a single audio file (a chunk or a part of one) to the OpenAI Whisper API.
 #
 # Returns a hash:
 #   {
@@ -170,41 +276,35 @@ def call_openai(wav_path, api_key, language, http, chunk_offset_ms: 0,
                    api_error: false, detected_language: nil }
 
   file_size = File.size(wav_path)
-  if file_size > MAX_BYTES
-    info "  → chunk too large (#{(file_size / 1024.0 / 1024).round(1)} MB), skipping"
-    return empty_result
+  if file_size > max_upload_bytes
+    log_warn "Chunk too large to upload (#{(file_size / 1024.0 / 1024).round(1)} MB) and it could not be split: counted as failed"
+    return empty_result.merge(api_error: true)
   end
 
-  boundary   = "----OpenAIBoundary#{SecureRandom.hex(16)}"
-  body_parts = []
-  body_parts << text_field(boundary, 'model',           model)
-  body_parts << text_field(boundary, 'language',        language) if language
+  fields = [['model', model]]
+  fields << ['language', language] if language
   if response_format == 'json'
-    body_parts << text_field(boundary, 'response_format', 'json')
+    fields << %w[response_format json]
   else
-    body_parts << text_field(boundary, 'response_format', 'verbose_json')
-    body_parts << text_field(boundary, 'timestamp_granularities[]', 'segment')
-    body_parts << text_field(boundary, 'temperature',     temperature.to_s)
-    body_parts << text_field(boundary, 'prompt',          prompt) if prompt
+    fields << %w[response_format verbose_json]
+    fields << ['timestamp_granularities[]', 'segment']
+    fields << ['temperature', temperature.to_s]
+    fields << ['prompt', prompt] if prompt
   end
   if diarization_model?(model)
-    (known_speaker_names || []).each do |name|
-      body_parts << text_field(boundary, 'known_speaker_names[]', name)
-    end
+    (known_speaker_names || []).each { |name| fields << ['known_speaker_names[]', name] }
   end
-  body_parts << "--#{boundary}\r\n" \
-                "Content-Disposition: form-data; name=\"file\"; " \
-                "filename=\"#{File.basename(wav_path)}\"\r\n" \
-                "Content-Type: application/octet-stream\r\n\r\n"
-  body_parts << File.binread(wav_path)
-  body_parts << "\r\n--#{boundary}--\r\n"
 
   req = Net::HTTP::Post.new('/v1/audio/transcriptions')
   req['Authorization'] = "Bearer #{api_key}"
-  req['Content-Type']  = "multipart/form-data; boundary=#{boundary}"
-  req.body             = body_parts.map(&:b).join
 
-  response = http.request(req)
+  # Net::HTTP builds the multipart body and reads the audio from the open
+  # file, so the request is sent inside the block.
+  response = File.open(wav_path, 'rb') do |audio|
+    fields << ['file', audio, { filename: File.basename(wav_path), content_type: 'application/octet-stream' }]
+    req.set_form(fields, 'multipart/form-data')
+    http.request(req)
+  end
   unless response.is_a?(Net::HTTPSuccess)
     log_error "PROVIDER_ERROR OpenAI API HTTP #{response.code}: #{response.body.to_s[0, 200]}"
     return empty_result.merge(api_error: true)
@@ -370,6 +470,14 @@ unless %w[verbose_json json].include?(response_format)
   response_format = 'verbose_json'
 end
 
+upload_format = ENV['OPENAI_UPLOAD_FORMAT'].to_s.strip.downcase
+upload_format = openai_cfg['upload_format'].to_s.strip.downcase if upload_format.empty?
+upload_format = DEFAULT_UPLOAD_FORMAT if upload_format.empty?
+unless UPLOAD_FORMATS.key?(upload_format)
+  log_warn "Unknown upload_format '#{upload_format}' (expected #{UPLOAD_FORMATS.keys.join(', ')}) — using #{DEFAULT_UPLOAD_FORMAT}"
+  upload_format = DEFAULT_UPLOAD_FORMAT
+end
+
 model = ENV['OPENAI_MODEL'].to_s.strip
 if response_format == 'json'
   model = openai_cfg['text_model'].to_s.strip if model.empty?
@@ -378,7 +486,7 @@ else
   model = openai_cfg['model'].to_s.strip if model.empty?
   model = DEFAULT_MODEL if model.empty?
 end
-info "Model: #{model} (response_format: #{response_format})"
+info "Model: #{model} (response_format: #{response_format}, upload_format: #{upload_format})"
 
 # json mode never sends a prompt. The scenario wrappers (openai_whisper_main.rb,
 # _precise, ...) set WHISPER_PROMPT from the participant names, so say once why
@@ -482,8 +590,9 @@ http.start do |conn|
     effective_prompt = [prompt, rolling_context].compact.map(&:strip).reject(&:empty?).join(' ')
     effective_prompt = nil if effective_prompt.empty?
 
-    result_chunk = call_openai(
+    result_chunk = transcribe_chunk(
       chunk_info[:path], api_key, language, conn,
+      upload_format:           upload_format,
       model:                   model,
       chunk_offset_ms:         chunk_info[:from_ms],
       chunk_duration_ms:       chunk_info[:to_ms] - chunk_info[:from_ms],

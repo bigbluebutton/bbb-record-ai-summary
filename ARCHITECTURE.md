@@ -143,8 +143,8 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 - Returns sorted unique array of participant names
 
 **`NotesExtractor`**
-- Reads `notes/notes.html`, strips HTML tags, counts words
-- Returns plain text content and word count
+- Reads `notes/notes.html`; returns the plain text (for the LLM and the markdown) and the HTML for the page
+- The HTML is the body of the export passed through `NotesScrubber`, a Loofah allow-list: formatting elements only, links limited to `http`, `https` and `mailto`, no `<style>` block and no `style` attribute. The page styles the notes itself (`#notes-content` rules in `ai-summary.html.erb`)
 
 **`PollsExtractor`**
 - XPath: `//event[@eventname='PollPublishedRecordEvent']`
@@ -153,7 +153,7 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 **`TranscriptExtractor`**
 - Reads `transcription.json` (canonical first-provider output); logs the `"provider"` field if present
 - Builds speaker-to-audio-file mapping from `AudioTrackPublishedEvent` in `events.xml`
-- Uses `BigBlueButton::Events.first_event_timestamp(events_doc)` for the recording start time
+- Takes the recording start from the first recording-on `RecordStatusEvent`, else `BigBlueButton::Events.first_event_timestamp(events_doc)`. All offsets (transcript, chat, talking cues) are differences between events' `timestamp` attributes, which are monotonic; `timestampUTC` is wall-clock time and is not used for offsets
 - Converts absolute UTC timestamps to recording-relative offsets for WebVTT
 - Segment-to-cue merging is handled by `build_segments_from_tracks` (private) and `create_transcription_cues`, splitting when:
   - Speaker changes

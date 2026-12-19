@@ -74,6 +74,35 @@
     .section-header h2 { margin:0; font-size:20px; }
     .copy-btn { background:transparent; border:1px solid var(--border); border-radius:8px; padding:5px 7px; cursor:pointer; color:var(--muted); display:inline-flex; align-items:center; flex-shrink:0; transition:color .15s,border-color .15s; }
     .copy-btn:hover { color:var(--accent); border-color:var(--accent); }
+    /* Shared notes. The notes export's own stylesheet is not embedded; these
+       rules give its formatting hooks (text colour, nesting, checklists) a look. */
+    #notes-content { --nt-gray:#9b9a97; --nb-gray:#ebeced; --nt-brown:#64473a; --nb-brown:#e9e5e3; --nt-red:#e03e3e; --nb-red:#fbe4e4; --nt-orange:#d9730d; --nb-orange:#f6e9d9; --nt-yellow:#dfab01; --nb-yellow:#fbf3db; --nt-green:#4d6461; --nb-green:#ddedea; --nt-blue:#0b6e99; --nb-blue:#ddebf1; --nt-purple:#6940a5; --nb-purple:#eae4f2; --nt-pink:#ad1a72; --nb-pink:#f4dfeb; }
+    [data-theme="dark"] #notes-content { --nt-gray:#bebdb8; --nb-gray:#9b9a97; --nt-brown:#8e6552; --nb-brown:#64473a; --nt-red:#ec4040; --nb-red:#be3434; --nt-orange:#e3790d; --nb-orange:#b7600a; --nt-yellow:#dfab01; --nb-yellow:#b58b00; --nt-green:#6b8b87; --nb-green:#4d6461; --nt-blue:#0e87bc; --nb-blue:#0b6e99; --nt-purple:#8552d7; --nb-purple:#6940a5; --nt-pink:#da208f; --nb-pink:#ad1a72; }
+    @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) #notes-content { --nt-gray:#bebdb8; --nb-gray:#9b9a97; --nt-brown:#8e6552; --nb-brown:#64473a; --nt-red:#ec4040; --nb-red:#be3434; --nt-orange:#e3790d; --nb-orange:#b7600a; --nt-yellow:#dfab01; --nb-yellow:#b58b00; --nt-green:#6b8b87; --nb-green:#4d6461; --nt-blue:#0e87bc; --nb-blue:#0b6e99; --nt-purple:#8552d7; --nb-purple:#6940a5; --nt-pink:#da208f; --nb-pink:#ad1a72; } }
+    #notes-content [data-style-type="textColor"][data-value="gray"] { color: var(--nt-gray); } #notes-content [data-style-type="backgroundColor"][data-value="gray"] { background-color: var(--nb-gray); }
+    #notes-content [data-style-type="textColor"][data-value="brown"] { color: var(--nt-brown); } #notes-content [data-style-type="backgroundColor"][data-value="brown"] { background-color: var(--nb-brown); }
+    #notes-content [data-style-type="textColor"][data-value="red"] { color: var(--nt-red); } #notes-content [data-style-type="backgroundColor"][data-value="red"] { background-color: var(--nb-red); }
+    #notes-content [data-style-type="textColor"][data-value="orange"] { color: var(--nt-orange); } #notes-content [data-style-type="backgroundColor"][data-value="orange"] { background-color: var(--nb-orange); }
+    #notes-content [data-style-type="textColor"][data-value="yellow"] { color: var(--nt-yellow); } #notes-content [data-style-type="backgroundColor"][data-value="yellow"] { background-color: var(--nb-yellow); }
+    #notes-content [data-style-type="textColor"][data-value="green"] { color: var(--nt-green); } #notes-content [data-style-type="backgroundColor"][data-value="green"] { background-color: var(--nb-green); }
+    #notes-content [data-style-type="textColor"][data-value="blue"] { color: var(--nt-blue); } #notes-content [data-style-type="backgroundColor"][data-value="blue"] { background-color: var(--nb-blue); }
+    #notes-content [data-style-type="textColor"][data-value="purple"] { color: var(--nt-purple); } #notes-content [data-style-type="backgroundColor"][data-value="purple"] { background-color: var(--nb-purple); }
+    #notes-content [data-style-type="textColor"][data-value="pink"] { color: var(--nt-pink); } #notes-content [data-style-type="backgroundColor"][data-value="pink"] { background-color: var(--nb-pink); }
+    #notes-content [data-nesting-level] { margin-left: 320px; }
+    #notes-content [data-nesting-level="1"] { margin-left: 32px; }
+    #notes-content [data-nesting-level="2"] { margin-left: 64px; }
+    #notes-content [data-nesting-level="3"] { margin-left: 96px; }
+    #notes-content [data-nesting-level="4"] { margin-left: 128px; }
+    #notes-content [data-nesting-level="5"] { margin-left: 160px; }
+    #notes-content [data-nesting-level="6"] { margin-left: 192px; }
+    #notes-content [data-nesting-level="7"] { margin-left: 224px; }
+    #notes-content [data-nesting-level="8"] { margin-left: 256px; }
+    #notes-content [data-nesting-level="9"] { margin-left: 288px; }
+    #notes-content blockquote { border-left: 4px solid var(--border); padding-left: 16px; margin-left: 0; color: var(--muted); }
+    #notes-content table { border-collapse: collapse; margin-bottom: 16px; } #notes-content th, #notes-content td { border: 1px solid var(--border); padding: 8px 13px; }
+    #notes-content li > input[type="checkbox"] { vertical-align: middle; margin-right: 6px; } #notes-content li > input[type="checkbox"] + p { display: inline; }
+    #notes-content li[data-checked] { list-style: none; }
+    #notes-content li[data-checked="true"] > p { text-decoration: line-through; }
   </style>
 </head>
 <body>
