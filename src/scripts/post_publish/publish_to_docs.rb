@@ -30,9 +30,9 @@ require 'yaml'
 require 'net/http'
 require 'uri'
 require 'json'
+require 'stringio'
 require 'logger'
 require 'fileutils'
-require 'securerandom'
 require 'nokogiri'
 
 opts = Optimist::options do
@@ -212,22 +212,13 @@ logger.info('Access token obtained.')
 
 logger.info('Step 2: Uploading markdown as temporary document...')
 
-boundary   = "----RubyFormBoundary#{SecureRandom.hex(10)}"
 upload_uri = URI.parse("#{docs_host}/api/v1.0/documents/")
-
-multipart_body = [
-  "--#{boundary}\r\n",
-  "Content-Disposition: form-data; name=\"file\"; filename=\"ai-summary.md\"\r\n",
-  "Content-Type: text/markdown\r\n",
-  "\r\n",
-  markdown_content,
-  "\r\n--#{boundary}--\r\n"
-].join
 
 upload_req = Net::HTTP::Post.new(upload_uri.request_uri)
 upload_req['Authorization'] = "Bearer #{access_token}"
-upload_req['Content-Type']  = "multipart/form-data; boundary=#{boundary}"
-upload_req.body             = multipart_body
+upload_req.set_form([['file', StringIO.new(markdown_content),
+                      { filename: 'ai-summary.md', content_type: 'text/markdown' }]],
+                    'multipart/form-data')
 
 upload_res = http_for(upload_uri).request(upload_req)
 check!(upload_res, 'Document upload', logger)
