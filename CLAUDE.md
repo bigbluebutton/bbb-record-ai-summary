@@ -76,7 +76,7 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
 | `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
-| `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
+| `ChatExtractor` | Public chat via `BigBlueButton::Events.get_chat_events` (anonymization, deleted/edited/cleared messages honoured); falls back to reading `GroupChatMessageBroadcastEvent`/`PublicChatEvent` directly when the helper is missing |
 
 `TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), uses `BigBlueButton::Events.first_event_timestamp` as recording start, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
 

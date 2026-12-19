@@ -1849,7 +1849,61 @@ module Extractors
     # Event names used across different BBB versions for public chat messages
     CHAT_EVENT_NAMES = %w[GroupChatMessageBroadcastEvent PublicChatEvent].freeze
 
-    def self.extract(events_doc, recording_start_ms, logger, recording_intervals: [])
+    # Public chat as [{ timestamp_ms:, sender:, message: }], times as positions
+    # in the recording with its pauses removed.
+    #
+    # Uses BigBlueButton::Events.get_chat_events when the BBB core library has
+    # it, so the summary follows the same rules as the other recording formats:
+    # anonymized senders (bbb-anonymize-chat), deleted messages and their
+    # replies gone, edited messages with their final text. A cleared chat is
+    # left out as well: clearing is a moderator removing the messages.
+    #
+    # Falls back to reading the events directly (none of the above) when the
+    # helper is missing or fails, as with the dev shim or an older BBB.
+    def self.extract(events_doc, recording_start_ms, logger, recording_intervals: [], bbb_props: {})
+      messages = extract_with_library(events_doc, logger, bbb_props)
+      return messages if messages
+
+      extract_from_events(events_doc, recording_start_ms, logger, recording_intervals: recording_intervals)
+    end
+
+    def self.extract_with_library(events_doc, logger, bbb_props)
+      events = BigBlueButton::Events
+      return nil unless events.respond_to?(:get_chat_events) && events.respond_to?(:first_event_timestamp) &&
+                        events.respond_to?(:last_event_timestamp)
+
+      first = events.first_event_timestamp(events_doc)
+      last  = events.last_event_timestamp(events_doc)
+      return nil if first.nil? || last.nil?
+
+      # The helper stops before an event at the end time; +1 keeps a message
+      # sent in the last millisecond.
+      chats = events.get_chat_events(events_doc, first, last + 1, bbb_props || {})
+      cleared = chats.count { |c| c[:out] }
+      messages = chats.reject { |c| c[:out] }.filter_map do |chat|
+        text = html_to_text(chat[:message])
+        next if text.empty? || chat[:in].nil?
+
+        { timestamp_ms: chat[:in].to_i, sender: chat[:sender].to_s, message: text }
+      end
+      messages.sort_by! { |m| m[:timestamp_ms] }
+
+      logger.info("Extracted #{messages.size} public chat message(s) with the BBB library" \
+                  "#{cleared.positive? ? " (#{cleared} cleared message(s) left out)" : ''}")
+      messages
+    rescue StandardError => e
+      logger.warn("BBB library chat extraction failed (#{e.class}: #{e.message}); reading chat events directly")
+      nil
+    end
+
+    # Chat messages are stored as HTML. Returns their text: block ends become
+    # spaces, tags go, entities are decoded.
+    def self.html_to_text(html)
+      spaced = html.to_s.gsub(%r{<br\s*/?>|</p>|</div>|</li>}i, ' ')
+      Nokogiri::HTML.fragment(spaced).text.gsub(/[[:space:]]+/, ' ').strip
+    end
+
+    def self.extract_from_events(events_doc, recording_start_ms, logger, recording_intervals: [])
       # Build userId → display name map
       user_names = {}
       events_doc.xpath("//event[@eventname='ParticipantJoinEvent']").each do |event|
@@ -1892,11 +1946,9 @@ module Extractors
       messages.uniq! { |m| [m[:sender], m[:message], m[:timestamp_ms]] }
       messages.sort_by! { |m| m[:timestamp_ms] }
 
-      logger.info("Extracted #{messages.size} public chat message(s)")
+      logger.info("Extracted #{messages.size} public chat message(s) from the events (no anonymization, deletions or edits)")
       messages
     end
-
-    private
 
     def self.strip_html(html)
       # Nokogiri decodes XML entities when reading .text, so raw_message may
@@ -2254,7 +2306,7 @@ unless FileTest.directory?(target_dir)
     recording_intervals = Extractors::EventsExtractor.extract_start_stop_recording_intervals(events_doc)
     chat_messages = if recording_start_ms
       Extractors::ChatExtractor.extract(events_doc, recording_start_ms, BigBlueButton.logger,
-                                        recording_intervals: recording_intervals)
+                                        recording_intervals: recording_intervals, bbb_props: props)
     else
       BigBlueButton.logger.warn("Skipping chat extraction: could not determine recording_start_ms")
       []
@@ -2337,7 +2389,10 @@ unless FileTest.directory?(target_dir)
           h = total_s / 3600; m = (total_s % 3600) / 60; s = total_s % 60
           discussion_timeline << { type: :chat, timestamp_ms: msg[:timestamp_ms],
                                    display_time: format('%02d:%02d:%02d.%03d', h, m, s, ms % 1000),
-                                   sender: msg[:sender], message: msg[:message] }
+                                   sender: msg[:sender],
+                                   # Markdown passes HTML through, so text a participant
+                                   # typed must not reach the document as markup.
+                                   message: msg[:message].gsub('&', '&amp;').gsub('<', '&lt;').gsub('>', '&gt;') }
         end
       end
       discussion_timeline.sort_by! { |item| item[:timestamp_ms] }
