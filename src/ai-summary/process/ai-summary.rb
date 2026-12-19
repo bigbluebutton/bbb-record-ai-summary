@@ -2043,7 +2043,7 @@ LANGUAGE_NAME_CODES = {
 def resolve_locale_code(format_props, transcript_language, playback_dir)
   configured = format_props.fetch('locale', 'auto').to_s.strip.downcase
   candidate = if configured.empty? || configured == 'auto'
-                llm_language = (format_props['llm'] || {})['language'].to_s.strip
+                llm_language = LLMClient::Base.configured_language(format_props['llm'])
                 llm_language.empty? ? transcript_language.to_s : llm_language
               else
                 configured
