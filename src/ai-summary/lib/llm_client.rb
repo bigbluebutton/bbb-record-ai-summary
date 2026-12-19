@@ -172,6 +172,18 @@ module LLMClient
       timed(op) { chat_completion(system: decorate_prompt(system), user: user, json: json) }
     end
 
+    # Describes one image (a slide) following +instruction+. Uses
+    # llm.<provider>.vision_model when set, else the provider's model, which
+    # then has to accept images.
+    def describe_image(bytes, instruction, media_type: 'image/png')
+      # pack('m0') is strict Base64 without the base64 gem, which newer Rubies
+      # no longer bundle.
+      image = { data: [bytes].pack('m0'), media_type: media_type }
+      timed('slide_image') do
+        chat_completion(system: instruction, user: 'Describe this slide.', image: image)
+      end
+    end
+
     # Operator guidance for the structured summary, whose output format is
     # fixed by this module: llm.summary_guidance, or else an llm.system_prompt
     # the operator set in /etc/bigbluebutton/ai-summary.yml (written for the
@@ -186,6 +198,38 @@ module LLMClient
 
     def provider_name
       @config['provider'].to_s
+    end
+
+    # Context window assumed when llm.<provider>.context_tokens is not set.
+    # Albert serves models of many sizes, so its default is conservative.
+    DEFAULT_CONTEXT_TOKENS = { 'claude' => 200_000, 'openai' => 128_000, 'albert' => 32_000 }.freeze
+    # Output room assumed when llm.<provider>.max_tokens is not set (reasoning
+    # models also spend output tokens on thinking).
+    DEFAULT_OUTPUT_TOKENS = 8_192
+    # No tokenizer: estimate tokens as characters / 3, which over-counts for
+    # English and most European languages, so the budget errs on the safe side.
+    CHARS_PER_TOKEN = 3.0
+    # Share of the context kept free for the estimate's error and the message
+    # framing.
+    CONTEXT_MARGIN = 0.10
+    MIN_INPUT_CHARS = 8_000
+
+    def context_tokens
+      (@provider_config['context_tokens'] || DEFAULT_CONTEXT_TOKENS[provider_name] || 32_000).to_i
+    end
+
+    def max_output_tokens
+      (@provider_config['max_tokens'] || DEFAULT_OUTPUT_TOKENS).to_i
+    end
+
+    # Characters of meeting data one call can carry next to a system prompt of
+    # +prompt_chars+ characters: the context minus the output room, the prompt
+    # and a margin. Never below MIN_INPUT_CHARS, so a misconfigured small
+    # context still makes progress.
+    def input_char_budget(prompt_chars)
+      tokens = context_tokens - max_output_tokens - (prompt_chars / CHARS_PER_TOKEN).ceil -
+               (context_tokens * CONTEXT_MARGIN).ceil
+      [(tokens * CHARS_PER_TOKEN).floor, MIN_INPUT_CHARS].max
     end
 
     protected
@@ -210,7 +254,7 @@ module LLMClient
     end
 
     # Subclasses perform one chat/messages call and return the text content.
-    def chat_completion(system:, user:, json: false)
+    def chat_completion(system:, user:, json: false, image: nil)
       raise NotImplementedError, "Subclass must implement chat_completion"
     end
 
@@ -276,10 +320,23 @@ module LLMClient
       result = "#{result}\n\n#{@prompt_addition.strip}" if @prompt_addition && !@prompt_addition.strip.empty?
       result
     end
+
+    def model_for(image, default_model)
+      (image && @provider_config['vision_model']) || @provider_config['model'] || default_model
+    end
+
+    # User message content in the OpenAI chat format, with the image as a
+    # data URL when there is one.
+    def openai_user_content(user, image)
+      return user unless image
+
+      [{ type: 'text', text: user },
+       { type: 'image_url', image_url: { url: "data:#{image[:media_type]};base64,#{image[:data]}" } }]
+    end
   end
 
   class DisabledClient < Base
-    def chat_completion(system:, user:, json: false)
+    def chat_completion(system:, user:, json: false, image: nil)
       nil  # Return nil when disabled
     end
   end
@@ -299,15 +356,15 @@ module LLMClient
     end
 
     # Claude has no JSON switch: the prompt asks for JSON and the caller parses.
-    def chat_completion(system:, user:, json: false)
-      model = @provider_config['model'] || DEFAULT_MODEL
+    def chat_completion(system:, user:, json: false, image: nil)
+      model = model_for(image, DEFAULT_MODEL)
       @logger.info("Claude model: #{model}")
       max_tokens = @provider_config['max_tokens'] || 1024
       body = {
         model: model,
         max_tokens: max_tokens,
         system: system,
-        messages: [{ role: 'user', content: user }]
+        messages: [{ role: 'user', content: claude_user_content(user, image) }]
       }
 
       # Only send temperature when the operator asked for one: the Claude 5 family
@@ -350,6 +407,15 @@ module LLMClient
 
       text
     end
+
+    private
+
+    def claude_user_content(user, image)
+      return user unless image
+
+      [{ type: 'image', source: { type: 'base64', media_type: image[:media_type], data: image[:data] } },
+       { type: 'text', text: user }]
+    end
   end
 
   class OpenAIClient < Base
@@ -365,14 +431,14 @@ module LLMClient
       end
     end
 
-    def chat_completion(system:, user:, json: false)
-      model = @provider_config['model'] || DEFAULT_MODEL
+    def chat_completion(system:, user:, json: false, image: nil)
+      model = model_for(image, DEFAULT_MODEL)
       @logger.info("OpenAI model: #{model}")
       body = {
         model: model,
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: user }
+          { role: 'user', content: openai_user_content(user, image) }
         ]
       }
 
@@ -422,14 +488,14 @@ module LLMClient
 
     # Albert serves many models, not all of which accept response_format, so
     # the prompt alone asks for JSON.
-    def chat_completion(system:, user:, json: false)
-      model = @provider_config['model'] || DEFAULT_MODEL
+    def chat_completion(system:, user:, json: false, image: nil)
+      model = model_for(image, DEFAULT_MODEL)
       @logger.info("Albert model: #{model}")
       body = {
         model: model,
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: user }
+          { role: 'user', content: openai_user_content(user, image) }
         ]
       }
 
