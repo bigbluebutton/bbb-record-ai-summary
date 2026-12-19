@@ -95,6 +95,7 @@ Each processed recording can produce:
 | `transcription.vtt` | Speaker-labeled WebVTT transcript |
 | `transcription.json` | Structured transcript output |
 | `summary.txt` | LLM summary, when enabled |
+| `summary.json` | Structured summary (topics, decisions, open questions, with times), when enabled |
 | `action_items.json` | Extracted action items, when enabled |
 
 ## Documentation

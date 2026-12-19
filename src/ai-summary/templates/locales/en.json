@@ -48,6 +48,11 @@
   "timestamps_note": "Timestamps relative to recording start.",
   "transcript_unavailable": "Transcript not available for this recording.",
   "action_item_owner": "Owner:",
+  "heading_topics": "Topics",
+  "heading_decisions": "Decisions",
+  "heading_open_questions": "Open questions",
+  "action_item_due": "due:",
+  "action_item_unassigned": "Unassigned",
   "chat_tag": "chat",
   "transcript_format_labeled": "Speaker-labeled",
 
