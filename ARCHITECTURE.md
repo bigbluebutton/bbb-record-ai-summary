@@ -261,6 +261,10 @@ Both templates are ERB. The process script resolves the path from `playback_dir`
 - Print-optimized CSS
 - JavaScript for print, transcript toggle, smooth scroll
 
+The template holds markup only. Its stylesheet (`assets/ai-summary.css`), script (`assets/ai-summary.js`) and icons (`assets/icons/*.svg`, sources and licences in `assets/icons/README.md`) are separate files, inlined by the `asset` and `icon` helpers when the page is rendered, so the published `ai-summary.html` is still a single file that requests nothing else. Values the script needs from Ruby (`I18N`, `ICONS`, `CUES`, `CHAT`, `COPY_DATA`) are defined in a small data-only inline script.
+
+**`ai-summary.json`** is not rendered from a template: `DocsBlocksBuilder` in the process script builds the BlockNote blocks (the format La Suite Docs imports), mirroring the sections of the markdown report.
+
 ---
 
 ## Configuration Files

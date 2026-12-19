@@ -1999,10 +1999,189 @@ def render_markdown_into_template(template_path, data)
   erb.result(binding)
 end
 
+# Contents of a file in the template's assets directory (assets/ next to the
+# template being rendered). The stylesheet and the script of the page are
+# kept as files and inlined with this, so the published page is one file.
+def asset(name)
+  content = File.read(File.join(@template_assets_dir, name), encoding: 'utf-8')
+  # Inlined inside <style> or <script>: the text must not close that element.
+  raise "asset #{name} contains a closing style or script tag" if content.match?(%r{</(?:style|script)}i)
+
+  content
+end
+
+# Markup of assets/icons/<name>.svg at +size+ pixels, optionally with a class.
+# The icons and their licences are listed in assets/icons/README.md.
+def icon(name, size, css_class: nil)
+  svg = File.read(File.join(@template_assets_dir, 'icons', "#{name}.svg"), encoding: 'utf-8').strip
+  svg = svg.sub('width="24" height="24"', %(width="#{size}" height="#{size}"))
+  svg = svg.sub('<svg ', %(<svg class="#{h(css_class)}" )) if css_class
+  svg
+end
+
+# Builds the BlockNote document published as ai-summary.json (the format La
+# Suite Docs imports). It mirrors the sections of the markdown report.
+class DocsBlocksBuilder
+  # +data+ is the hash given to the markdown template: :strings, :notes_content,
+  # :attendees, :polls, :transcript_diarized, :transcript, :summary,
+  # :action_items, :word_count.
+  def initialize(data)
+    @data    = data
+    @strings = data[:strings]
+  end
+
+  # The document: an array of BlockNote blocks.
+  def blocks
+    @blocks = []
+    add_notes
+    add_attendees
+    add_polls
+    add_transcript
+    add_summary
+    add_action_items
+    add_word_count
+    @blocks
+  end
+
+  private
+
+  def present?(value)
+    value && !value.empty?
+  end
+
+  def text_node(text, bold: false, italic: false)
+    styles = {}
+    styles[:bold] = true if bold
+    styles[:italic] = true if italic
+    { type: "text", text: text.to_s, styles: styles }
+  end
+
+  def paragraph(*nodes)
+    @blocks << { type: "paragraph", content: nodes.flatten }
+  end
+
+  def heading(text, level)
+    @blocks << { type: "heading", props: { level: level }, content: [text_node(text)] }
+  end
+
+  def bullet(*nodes)
+    @blocks << { type: "bulletListItem", content: nodes.flatten }
+  end
+
+  def divider
+    @blocks << { type: "divider" }
+  end
+
+  # Splits "**bold** rest" into styled text nodes.
+  def inline_nodes(text)
+    text.split(/(\*\*[^*]+\*\*)/).reject(&:empty?).map do |part|
+      part.start_with?('**') && part.end_with?('**') ? text_node(part[2..-3], bold: true) : text_node(part)
+    end
+  end
+
+  def add_notes
+    heading(@strings["heading_shared_notes"], 1)
+    notes = @data[:notes_content]
+    if present?(notes)
+      notes.gsub(/<[^>]+>/, '').strip.split("\n").each do |line|
+        next if line.strip.empty?
+
+        paragraph(text_node(line.strip))
+      end
+    else
+      paragraph(text_node(@strings["no_notes"]))
+    end
+    divider
+  end
+
+  def add_attendees
+    attendees = @data[:attendees]
+    return unless present?(attendees)
+
+    heading("#{@strings['heading_attendees']} (#{attendees.length})", 2)
+    attendees.each { |name| bullet(text_node(name)) }
+    divider
+  end
+
+  def add_polls
+    polls = @data[:polls]
+    return unless present?(polls)
+
+    heading("#{@strings['heading_poll_results']} (#{polls.length})", 2)
+    polls.each_with_index do |poll, idx|
+      heading("#{@strings['poll_prefix']} #{idx + 1}: #{poll[:question]}", 3)
+      poll[:answers].each do |answer|
+        vote_label = answer[:votes] == 1 ? @strings["vote_singular"] : @strings["vote_plural"]
+        bullet(text_node(answer[:text], bold: true), text_node(": #{answer[:votes]} #{vote_label}"))
+      end
+    end
+    divider
+  end
+
+  def add_transcript
+    diarized = @data[:transcript_diarized]
+    transcript = @data[:transcript]
+    if present?(diarized)
+      heading(@strings["heading_transcription_diarized"], 2)
+      diarized.each do |cue|
+        paragraph(text_node("[#{cue[:start]} → #{cue[:end]}] #{cue[:speaker]}:", bold: true), text_node(" #{cue[:text]}"))
+      end
+      divider
+    elsif present?(transcript)
+      heading(@strings["heading_transcription"], 2)
+      transcript.split("\n").each do |line|
+        next if line.strip.empty?
+
+        paragraph(text_node(line.strip))
+      end
+      divider
+    end
+  end
+
+  def add_summary
+    summary = @data[:summary]
+    return unless present?(summary)
+
+    heading(@strings["heading_summary"], 2)
+    summary.split("\n").each do |line|
+      line = line.strip
+      next if line.empty?
+
+      if (m = line.match(/\A#+\s+(.*)\z/))
+        heading(m[1], 3)
+      elsif (m = line.match(/\A[-*]\s+(.*)\z/))
+        bullet(inline_nodes(m[1]))
+      else
+        paragraph(inline_nodes(line))
+      end
+    end
+    divider
+  end
+
+  def add_action_items
+    action_items = @data[:action_items]
+    return unless present?(action_items)
+
+    heading(@strings["heading_action_items"], 2)
+    action_items.each do |ai|
+      at = ai[:at] ? " (#{ai[:at]})" : ''
+      bullet(text_node("#{ai[:owner]}:", bold: true), text_node(" #{ai[:label]}#{at}"))
+    end
+    divider
+  end
+
+  def add_word_count
+    return unless @data[:word_count]
+
+    paragraph(text_node("#{@strings['word_count_label']} #{@data[:word_count]} #{@strings['word_count_unit']}", italic: true))
+  end
+end
+
 # Helper method to render HTML using ERB template
 def render_html_template(template_path, data)
   template_content = File.read(template_path, encoding: 'utf-8')
   erb = ERB.new(template_content, trim_mode: '-')
+  @template_assets_dir = File.join(File.dirname(template_path), 'assets')
 
   # Set instance variables for ERB template access
   data.each { |key, value| instance_variable_set("@#{key}", value) }
@@ -2435,10 +2614,9 @@ unless FileTest.directory?(target_dir)
     BigBlueButton.logger.info("Created ai-summary.html with #{attendees.length} attendees and #{transcript_cues.length} transcript cues")
 
     # Render BlockNote-compatible JSON document - Should look like the generated markdown
-    BigBlueButton.logger.info("Rendering ai-summary.json from template")
-    json_template_path = "#{playback_dir}/ai-summary.json.erb"
-    json_content = render_markdown_into_template(json_template_path, md_template_data)
-    File.write("#{target_dir}/ai-summary.json", json_content)
+    BigBlueButton.logger.info("Building ai-summary.json")
+    json_content = JSON.pretty_generate(DocsBlocksBuilder.new(md_template_data).blocks)
+    File.write("#{target_dir}/ai-summary.json", "#{json_content}\n")
     BigBlueButton.logger.info("Created ai-summary.json")
 
     metadata = build_metadata_xml(meeting_id, events_doc, raw_archive_dir)
