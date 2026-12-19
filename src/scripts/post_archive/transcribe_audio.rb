@@ -152,6 +152,32 @@ def load_transcription_config
   config
 end
 
+# enabled_by_default from ai-summary.yml (with its /etc override). Defaults to
+# true when the file or the key is missing.
+def ai_summary_enabled_by_default
+  production = File.expand_path(__dir__) == '/usr/local/bigbluebutton/core/scripts/post_archive'
+  path = production ? '/usr/local/bigbluebutton/core/scripts/ai-summary.yml' : File.expand_path('../../ai-summary/ai-summary.yml', __dir__)
+  config = File.exist?(path) ? (YAML.safe_load(File.read(path)) || {}) : {}
+  override_path = '/etc/bigbluebutton/ai-summary.yml'
+  config = deep_merge_hashes(config, YAML.safe_load(File.read(override_path)) || {}) if File.exist?(override_path)
+  config.fetch('enabled_by_default', true) != false
+end
+
+# Same rule as ai_summary_enabled? in process/ai-summary.rb: the
+# bbb-ai-summary-enabled meeting metadata when present, else
+# enabled_by_default.
+def ai_summary_enabled_for?(events_xml)
+  default = ai_summary_enabled_by_default
+  return default unless File.exist?(events_xml)
+
+  value = BigBlueButton::Events.get_meeting_metadata(events_xml)['bbb-ai-summary-enabled'].to_s.strip.downcase
+  case value
+  when 'true', '1', 'yes', 'on' then true
+  when 'false', '0', 'no', 'off' then false
+  else default
+  end
+end
+
 # Detects the audio recording backend from events.xml.
 # Returns :livekit when AudioTrackPublishedEvent is present (SFU / bbb-webrtc-sfu),
 # :freeswitch when StartRecordingEvent is present (legacy FreeSWITCH bridge),
@@ -474,6 +500,15 @@ transcription_dir = "#{raw_dir}/transcription"
 unless Dir.exist?(raw_dir)
   BigBlueButton.logger.error("Raw recording directory not found: #{raw_dir}")
   exit 1
+end
+
+unless ai_summary_enabled_for?(File.join(raw_dir, 'events.xml'))
+  BigBlueButton.logger.info("ai-summary is switched off for this meeting (bbb-ai-summary-enabled or " \
+                            "enabled_by_default): not transcribing.")
+  emit_ai_summary_metrics(BigBlueButton.logger,
+                          stage: 'transcription', meeting_id: meeting_id, run_id: ai_summary_run_id,
+                          outcome: 'skipped', reason: 'disabled')
+  exit 0
 end
 
 FileUtils.mkdir_p(transcription_dir)

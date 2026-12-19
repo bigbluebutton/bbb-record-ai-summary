@@ -1924,6 +1924,49 @@ def render_html_template(template_path, data)
   erb.result(binding)
 end
 
+# Whether this meeting gets an ai-summary: the bbb-ai-summary-enabled meeting
+# metadata (meta_bbb-ai-summary-enabled=true|false on create) when present,
+# else the enabled_by_default setting. The same rule runs in the
+# post_archive transcription hook, so a meeting switched off costs nothing.
+AI_SUMMARY_ENABLED_META = 'bbb-ai-summary-enabled'.freeze
+
+def ai_summary_enabled?(meeting_metadata, format_props, logger)
+  default = format_props.fetch('enabled_by_default', true) != false
+  value = meeting_metadata[AI_SUMMARY_ENABLED_META].to_s.strip.downcase
+  case value
+  when '' then default
+  when 'true', '1', 'yes', 'on' then true
+  when 'false', '0', 'no', 'off' then false
+  else
+    logger.warn("Ignoring #{AI_SUMMARY_ENABLED_META}=#{value.inspect} (expected true or false); enabled_by_default=#{default}")
+    default
+  end
+end
+
+# Language names a provider or an operator may give in place of an ISO 639-1 code.
+LANGUAGE_NAME_CODES = {
+  'english' => 'en', 'portuguese' => 'pt', 'portugues' => 'pt', 'português' => 'pt',
+  'french' => 'fr', 'francais' => 'fr', 'français' => 'fr'
+}.freeze
+
+# Locale of the headings and labels of the generated documents. An explicit
+# `locale:` wins. With `locale: auto` (or none) the documents follow the
+# language the summary is written in: llm.language when set, else the language
+# detected by the transcription, so a Portuguese meeting does not get English
+# headings over a Portuguese summary. Codes without a locale file fall back to en.
+def resolve_locale_code(format_props, transcript_language, playback_dir)
+  configured = format_props.fetch('locale', 'auto').to_s.strip.downcase
+  candidate = if configured.empty? || configured == 'auto'
+                llm_language = (format_props['llm'] || {})['language'].to_s.strip
+                llm_language.empty? ? transcript_language.to_s : llm_language
+              else
+                configured
+              end
+  candidate = candidate.strip.downcase
+  code = LANGUAGE_NAME_CODES[candidate] || candidate.split(/[-_]/).first.to_s
+  File.exist?("#{playback_dir}/locales/#{code}.json") ? code : 'en'
+end
+
 def extract_meta_prompt_addition(raw_archive_dir)
   meeting_metadata = BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml")
   meeting_metadata['bbb-ai-summary-prompt-addition'].to_s
@@ -2026,6 +2069,9 @@ recording_dir = props['recording_dir']
 raw_archive_dir = "#{recording_dir}/raw/#{meeting_id}"
 log_dir = props['log_dir']
 target_dir = "#{recording_dir}/process/ai-summary/#{meeting_id}"
+# Left in the process dir when the recording has nothing to summarize; the
+# publish step then marks it as published without creating a playback.
+NO_CONTENT_MARKER = 'no-content'.freeze
 playback_dir = format_props['playback_dir']
 
 
@@ -2053,8 +2099,22 @@ unless FileTest.directory?(target_dir)
   BigBlueButton.logger.warn("Removed stale process dir from a previous incomplete run: #{target_dir}") if stale_process_dir
   FileUtils.mkdir_p target_dir
   prompt_addition = extract_meta_prompt_addition(raw_archive_dir)
+  skip_reason = 'no_content'
 
   begin
+    # Switched off for this meeting: mark it processed with the marker that
+    # tells the publish step to create no playback, like a recording with
+    # nothing to summarize.
+    unless ai_summary_enabled?(BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml"),
+                               format_props, BigBlueButton.logger)
+      skip_reason = 'disabled'
+      BigBlueButton.logger.info("ai-summary is switched off for #{meeting_id} (#{AI_SUMMARY_ENABLED_META} or " \
+                                "enabled_by_default). Marking it as processed without an ai-summary playback.")
+      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "reason=disabled\nai-summary switched off for #{meeting_id}\n")
+      File.write(done_file, "Processed #{meeting_id} (ai-summary switched off)")
+      exit 0
+    end
+
 
     # Load events.xml for metadata and extraction
     events_doc = File.open("#{raw_archive_dir}/events.xml") { |f| Nokogiri::XML(f) }
@@ -2092,7 +2152,7 @@ unless FileTest.directory?(target_dir)
     grouped_transcript_cues = group_transcript_cues(transcript_cues, gap_ms: transcript_group_gap_ms)
 
     # Load locale strings (falls back to English if locale file not found)
-    locale_code = format_props.fetch('locale', 'en')
+    locale_code = resolve_locale_code(format_props, transcript_language, playback_dir)
     locale_file = "#{playback_dir}/locales/#{locale_code}.json"
     locale_file = "#{playback_dir}/locales/en.json" unless File.exist?(locale_file)
     locale_strings = File.exist?(locale_file) ? JSON.parse(File.read(locale_file)) : {}
@@ -2120,9 +2180,19 @@ unless FileTest.directory?(target_dir)
                       (notes_plain_text && !notes_plain_text.strip.empty?) ||
                       (polls && !polls.empty?) ||
                       !chat_messages.empty?
+    #
+    # This is not a failure: the recording simply has nothing to summarize (e.g.
+    # only the screen was shared). Exiting non-zero would leave a .fail status, and
+    # BigBlueButton's daily cleanup keeps the raw files of any recording that has
+    # a failed format, so they would never be removed. Mark the recording as
+    # processed instead, with a marker that tells the publish step to publish no
+    # playback for it.
     unless has_any_content
-      BigBlueButton.logger.error("Nothing to publish for #{meeting_id}: no transcript, notes, polls, or chat.")
-      exit 1
+      BigBlueButton.logger.info("Nothing to publish for #{meeting_id}: no transcript, notes, polls, or chat. " \
+                                "Marking it as processed without an ai-summary playback.")
+      File.write("#{target_dir}/#{NO_CONTENT_MARKER}", "reason=no_content\nNo transcript, notes, polls, or chat for #{meeting_id}\n")
+      File.write(done_file, "Processed #{meeting_id} (nothing to publish)")
+      exit 0
     end
 
     meeting_metadata = BigBlueButton::Events.get_meeting_metadata("#{raw_archive_dir}/events.xml")
@@ -2348,13 +2418,13 @@ unless FileTest.directory?(target_dir)
     File.write(done_file, "Processed #{meeting_id}")
 
   rescue SystemExit => e
-    # A deliberate exit — the "nothing to publish" bail-out above is the only one
-    # in this block — is not a crash, and `rescue Exception` below would report it
+    # A deliberate exit (the "switched off" and "nothing to publish" bail-outs
+    # above are the only ones in this block) is not a crash, and `rescue Exception` below would report it
     # as error_class=SystemExit with a backtrace. Still emit a line: a run with no
     # metrics line at all is indistinguishable from the process being killed.
     emit_ai_summary_metrics(BigBlueButton.logger,
                             stage: 'process', meeting_id: meeting_id, run_id: ai_summary_run_id,
-                            outcome: e.success? ? 'ok' : 'failed', reason: 'no_content',
+                            outcome: e.success? ? 'skipped' : 'failed', reason: skip_reason,
                             script_ms: ai_summary_monotonic_ms - process_started_ms)
     raise
   rescue Exception => e
