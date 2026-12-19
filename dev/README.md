@@ -8,7 +8,7 @@ Run the full ai-summary pipeline (transcription, process, publish) against recor
 - No extra setup needed — the harness uses the existing BBB libraries via `bundle exec`.
 
 **On a non-BBB machine:**
-- Ruby with gems: `nokogiri`, `optimist`, `builder`
+- Ruby with gems: `nokogiri`, `optimist`, `builder`, `loofah`
 - `ffmpeg` (audio conversion)
 - `pandoc` + `texlive-xetex` (PDF generation)
 - `node` + `npm install -g node-vad` (optional, for VAD filtering)

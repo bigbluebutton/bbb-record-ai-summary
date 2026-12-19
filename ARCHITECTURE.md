@@ -143,8 +143,8 @@ All extractors live inline in `process/ai-summary.rb` under `module Extractors`.
 - Returns sorted unique array of participant names
 
 **`NotesExtractor`**
-- Reads `notes/notes.html`, strips HTML tags, counts words
-- Returns plain text content and word count
+- Reads `notes/notes.html`; returns the plain text (for the LLM and the markdown) and the HTML for the page
+- The HTML is the body of the export passed through `NotesScrubber`, a Loofah allow-list: formatting elements only, links limited to `http`, `https` and `mailto`, no `<style>` block and no `style` attribute. The page styles the notes itself (`#notes-content` rules in `ai-summary.html.erb`)
 
 **`PollsExtractor`**
 - XPath: `//event[@eventname='PollPublishedRecordEvent']`

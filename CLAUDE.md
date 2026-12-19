@@ -69,14 +69,14 @@ All extractors are defined **inline in this file** under the `Extractors` module
 | Extractor | Description |
 |---|---|
 | `AttendeesExtractor` | Unique participant names from `ParticipantJoinEvent` |
-| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}` with sanitized CSS |
+| `NotesExtractor` | Shared notes from `notes/notes.html`; returns `{plain_text:, html:}`. The HTML is the export's body passed through `NotesScrubber`, a Loofah allow-list (formatting elements, `http`/`https`/`mailto` links, no `style`); the page styles it under `#notes-content` |
 | `PollsExtractor` | Published polls from `PollPublishedRecordEvent`, plus reconstruction of started-but-never-published polls from `PollStartedRecordEvent` + `UserRespondedToPollRecordEvent` |
 | `EventsExtractor` | Recording-on intervals from `RecordStatusEvent` pairs |
 | `TranscriptExtractor` | Reads pre-computed `transcription.json`; generates WebVTT and plain text |
 | `StructuredSummaryExtractor` | Default (`llm.summary_mode: structured`): one LLM call returns overview, topics, decisions, action items and open questions as JSON with `hh:mm:ss` times; input sections fenced by `PromptSections`; per-call size from the model's `context_tokens`, longer meetings noted per part as JSON and merged; renders markdown, writes `summary.json`; returns `:unparsable` to trigger the text-mode fallback |
 | `SummaryExtractor` | Text mode / fallback: LLM summary from notes + transcript; accepts `prompt_addition:` |
 | `ActionItemsExtractor` | LLM-extracted action items `[{owner:, label:, status:}]`; `prompt_addition:` plus a hard JSON-only override at the end of the prompt |
-| `ChatExtractor` | Chat messages from `GroupChatMessageBroadcastEvent`/`PublicChatEvent` |
+| `ChatExtractor` | Public chat via `BigBlueButton::Events.get_chat_events` (anonymization, deleted/edited/cleared messages honoured); falls back to reading `GroupChatMessageBroadcastEvent`/`PublicChatEvent` directly when the helper is missing |
 
 `TranscriptExtractor` maps audio tracks to speakers via `AudioTrackPublishedEvent` (falls back to `"Unknown Speaker"`), takes the recording start from the first recording-on `RecordStatusEvent` (else `BigBlueButton::Events.first_event_timestamp`), computes every offset from the events' monotonic `timestamp` attribute and never from `timestampUTC`, and merges segments into cues split on speaker change, `MAX_CUE_CHARS = 200`, or `MAX_CUE_DURATION_MS = 15_000`. `diarize_provider_transcriptions` applies the same pipeline to every `transcription_<name>.json` and writes `transcript_diarized_<name>.json`.
 
@@ -102,7 +102,7 @@ Every provider script implements the same CLI contract:
 ```
 
 Providers in `src/scripts/transcription/`:
-- `openai_whisper.rb` — OpenAI Whisper API; 25 MB chunk limit; segment quality filter from `no_speech_prob`/`compression_ratio`
+- `openai_whisper.rb` — OpenAI Whisper API; chunks uploaded as FLAC (`openai.upload_format`), a chunk over the 25 MB limit is uploaded in parts cut at pauses; segment quality filter from `no_speech_prob`/`compression_ratio`
 - `albert_whisper.rb` — Albert (French gov) API; language from `meta_recording-transcription-language` metadata → config → env; optional VAD via `node-vad`, with forced VAD re-check on suspiciously short transcriptions
 - `whisper_cpp.rb` — local whisper.cpp fallback
 - `openai_whisper_{main,precise,inclusive,contextual,multilingual}.rb` — **scenario wrappers**: each sets `WHISPER_*`/`OPENAI_*` env-var presets tuned for a use case (already-set env vars win), then `load`s `openai_whisper.rb`
@@ -119,7 +119,7 @@ Factory: `LLMClient::Base.create(logger, language: nil, prompt_addition: nil)` r
 - Process script receives `<meeting_id>`; publish script receives `<meeting_id>-ai-summary`
 - Status files: `recording/status/processed/<meeting_id>-ai-summary.done`, `recording/status/published/<meeting_id>-ai-summary.done|.fail`
 - Scripts require the BBB core library `/usr/local/bigbluebutton/core/lib/recordandplayback` (real on a BBB server, shim from `dev/lib/` otherwise)
-- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, plus optional `anthropic`/`openai`
+- Dependencies — system: ffmpeg, pandoc, texlive-xetex, optionally whisper.cpp and node + node-vad; gems: `optimist`, `builder`, `nokogiri`, `loofah`, plus optional `anthropic`/`openai`
 
 ## Logging
 
