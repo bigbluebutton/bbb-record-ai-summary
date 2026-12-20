@@ -6,7 +6,7 @@
 # Suite Docs imports). It mirrors the sections of the markdown report.
 class DocsBlocksBuilder
   # +data+ is the hash given to the markdown template: :strings, :notes_content,
-  # :attendees, :polls, :transcript_diarized, :transcript, :summary,
+  # :attendees, :polls, :transcript_diarized, :transcript, :transcript_gaps, :summary,
   # :action_items, :word_count.
   def initialize(data)
     @data    = data
@@ -106,6 +106,11 @@ class DocsBlocksBuilder
     transcript = @data[:transcript]
     if present?(diarized)
       heading(@strings["heading_transcription_diarized"], 2)
+      gaps = @data[:transcript_gaps]
+      if present?(gaps)
+        notice = @strings.fetch('transcript_gaps_notice', 'Part of the audio could not be transcribed:')
+        paragraph(text_node("#{notice} #{gaps.join('; ')}.", italic: true))
+      end
       diarized.each do |cue|
         paragraph(text_node("[#{cue[:start]} → #{cue[:end]}] #{cue[:speaker]}:", bold: true), text_node(" #{cue[:text]}"))
       end

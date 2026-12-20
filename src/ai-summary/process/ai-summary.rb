@@ -131,6 +131,7 @@ unless FileTest.directory?(target_dir)
     end
 
     polls = Extractors::PollsExtractor.extract(events_doc, BigBlueButton.logger)
+    transcript_gaps = Extractors::TranscriptExtractor.gaps(raw_archive_dir, events_doc, BigBlueButton.logger)
 
     # Handle transcript format (can be string or hash with plain/diarized)
     transcript_plain    = transcript.is_a?(Hash) ? transcript[:plain]    : transcript
@@ -198,7 +199,7 @@ unless FileTest.directory?(target_dir)
         target_dir, BigBlueButton.logger,
         meeting_name: meeting_metadata['meetingName'].to_s,
         transcript_lines: Extractors::PromptSections.transcript_lines(transcript_cues),
-        notes: notes_plain_text, polls: polls, chat: chat_messages,
+        notes: notes_plain_text, polls: polls, chat: chat_messages, gaps: transcript_gaps,
         language: transcript_language, prompt_addition: prompt_addition, strings: locale_strings
       )
     end
@@ -224,6 +225,16 @@ unless FileTest.directory?(target_dir)
         summary, transcript_plain, target_dir, BigBlueButton.logger,
         polls: polls, language: transcript_language, chat: chat_messages, prompt_addition: prompt_addition
       )
+    end
+
+    # One line per stretch of speech that could not be transcribed, for the
+    # notice in every output.
+    transcript_gap_lines = transcript_gaps.map do |g|
+      fmt = ->(ms) { Extractors::PromptSections.hhmmss(ms) }
+      locale_strings.fetch('transcript_gap_item', '{speaker} ({from} to {to})')
+                    .gsub('{speaker}', g[:speaker] || locale_strings.fetch('transcript_gap_everyone', 'all participants'))
+                    .gsub('{from}', fmt.(g[:from_ms]))
+                    .gsub('{to}', g[:to_ms] ? fmt.(g[:to_ms]) : locale_strings.fetch('transcript_gap_end', 'the end'))
     end
 
     # Build merged discussion timeline for markdown (grouped cues + chat messages) sorted by time
@@ -264,6 +275,7 @@ unless FileTest.directory?(target_dir)
       summary: summary,
       action_items: action_items,
       discussion_timeline: discussion_timeline,
+      transcript_gaps: transcript_gap_lines,
       strings: locale_strings
     }
 
@@ -321,6 +333,7 @@ unless FileTest.directory?(target_dir)
       has_transcript: !transcript_cues.empty?,
       has_chat: !chat_messages.empty?,
       transcript_missing: transcript_missing,
+      transcript_gaps: transcript_gap_lines,
       include_chat: include_chat_in_discussion,
       transcript_provider: transcript_provider,
       transcript_cues_json: transcript_cues.map { |c|

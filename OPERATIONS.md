@@ -92,6 +92,14 @@ sudo -u bigbluebutton bundle exec ruby publish/ai-summary.rb -m <meeting_id>-ai-
 sudo rm /var/bigbluebutton/recording/raw/<meeting_id>/transcription/transcription.json
 ```
 
+Do this for a report that says "Part of the audio could not be transcribed": a track that
+failed every attempt is recorded in `transcription.json` with `"failed": true` and is not
+retried on its own. To list the affected recordings:
+
+```bash
+grep -l '"failed": *true' /var/bigbluebutton/recording/raw/*/transcription/transcription.json
+```
+
 ### Force a full rebuild
 
 ```bash

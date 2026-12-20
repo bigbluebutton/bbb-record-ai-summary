@@ -52,6 +52,8 @@ module Extractors
       - MEETING NOTES: for a long meeting, in place of TRANSCRIPT: notes taken on the whole
         transcript, in the order of the meeting, usually as JSON. Their times come from the
         transcript.
+      - GAPS: stretches in which a speaker's speech is missing because transcription failed,
+        `[hh:mm:ss - hh:mm:ss] Name` (no name: everyone).
       - CHAT: public chat messages, `[hh:mm:ss] Name: text`.
       - SHARED NOTES: the notes the participants wrote together.
       - POLLS: poll questions with the number of votes per answer.
@@ -59,6 +61,8 @@ module Extractors
       Rules:
 
       - Use only what the data says. Do not add facts, opinions or advice.
+      - Within a GAPS stretch, what that speaker said is unknown: do not conclude that they
+        were silent, agreed or did not object.
       - overview: one short paragraph on the purpose and the main results of the meeting.
       - topics: the main topics in the order they came up, each with a short title and a
         summary paragraph. Merge repeated mentions of the same topic.
@@ -172,7 +176,7 @@ module Extractors
     # with a usable JSON object (the caller then falls back to the plain-text
     # summary).
     def self.extract(target_dir, logger, meeting_name: nil, transcript_lines: [], notes: nil,
-                     polls: nil, chat: nil, language: nil, prompt_addition: nil, strings: {})
+                     polls: nil, chat: nil, gaps: [], language: nil, prompt_addition: nil, strings: {})
       transcript_text = transcript_lines.join("\n")
       notes_lines = notes.to_s.strip.empty? ? [] : notes.to_s.strip.lines.map(&:chomp)
       chat_lines = PromptSections.chat_lines(chat)
@@ -191,6 +195,7 @@ module Extractors
       name_section = meeting_name.to_s.strip.empty? ? [] : [PromptSections.fence('MEETING NAME', meeting_name)]
       side_cap = (budget * SIDE_DATA_SHARE).floor
       side_sections = []
+      side_sections << PromptSections.fence('GAPS', gaps_text(gaps)) if gaps.any?
       side_sections << PromptSections.fence('POLLS', polls_text) if polls_text
       notes_cap = chat_lines.empty? ? side_cap : side_cap / 2
       unless notes_lines.empty?
@@ -252,6 +257,13 @@ module Extractors
 
       "#{SYSTEM_PROMPT}\nGuidance from the operator of this service on focus and style. The rules " \
         "and the JSON format above always apply:\n#{guidance}\n"
+    end
+
+    def self.gaps_text(gaps)
+      gaps.map do |g|
+        to = g[:to_ms] ? PromptSections.hhmmss(g[:to_ms]) : 'end'
+        "[#{PromptSections.hhmmss(g[:from_ms])} - #{to}]#{g[:speaker] ? " #{g[:speaker]}" : ''}"
+      end.join("\n")
     end
 
     # Keeps whole lines while they fit in +max_chars+ and says how many were
