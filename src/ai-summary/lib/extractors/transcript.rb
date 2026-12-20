@@ -97,6 +97,34 @@ module Extractors
       { plain: plain_text, diarized: diarized_vtt, language: json_data['language'], recording_start: recording_start, provider: provider }
     end
 
+    # Stretches of the recording where a speaker's speech is missing because
+    # their track failed to transcribe (marked "failed" by the transcription
+    # stage). Returns [{ speaker:, from_ms:, to_ms: }] in playback time;
+    # speaker is nil for a track that holds everyone (FreeSWITCH), to_ms is
+    # nil when the track's length is unknown.
+    def self.gaps(raw_archive_dir, events_doc, logger)
+      file = "#{raw_archive_dir}/transcription/transcription.json"
+      return [] unless File.exist?(file)
+
+      failed = (JSON.parse(File.read(file))['tracks'] || []).select { |t| t['failed'] }
+      return [] if failed.empty?
+
+      audio_tracks        = extract_audio_track_mappings(events_doc, logger)
+      livekit             = events_doc.xpath("//event[@eventname='AudioTrackPublishedEvent']").any?
+      recording_intervals = EventsExtractor.extract_start_stop_recording_intervals(events_doc)
+      gaps = failed.map do |track|
+        from = calculate_section_offset(events_doc, track['file'], livekit: livekit,
+                                        recording_intervals: recording_intervals)
+        to = track['duration_ms'] ? from + track['duration_ms'].to_i : nil
+        { speaker: livekit ? audio_tracks.dig(track['file'], :name) : nil,
+          from_ms: [from, 0].max, to_ms: to && [to, 0].max }
+      end
+      logger.warn("#{gaps.size} audio track(s) failed to transcribe: their speech is missing from the transcript")
+      gaps.sort_by { |g| g[:from_ms] }
+    rescue JSON::ParserError
+      []
+    end
+
     def self.diarize_provider_transcriptions(raw_archive_dir, target_dir, logger, events_doc)
       recording_start     = extract_recording_start_time(events_doc, logger)
       return [] unless recording_start
