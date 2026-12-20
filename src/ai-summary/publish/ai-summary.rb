@@ -24,9 +24,16 @@ require 'rubygems'
 require 'optimist'
 require 'yaml'
 require 'builder'
-require(%w[../../lib/ai-summary/config.rb ../lib/config.rb]
-          .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
-          .find { |path| File.exist?(path) } || raise(LoadError, 'ai-summary lib/config.rb not found'))
+# The format's library: installed as <core>/lib/ai-summary; see the note in
+# process/ai-summary.rb on how it is required.
+AI_SUMMARY_LIB = %w[../../lib/ai-summary ../lib]
+                 .map { |path| File.expand_path(path, File.dirname(File.expand_path(__FILE__))) }
+                 .find { |path| File.exist?(File.join(path, 'config.rb')) } ||
+                 raise(LoadError, 'ai-summary lib directory not found')
+require File.join(AI_SUMMARY_LIB, 'config.rb')
+%w[metrics].each do |name|
+  require File.realpath(File.join(AI_SUMMARY_LIB, "#{name}.rb"))
+end
 
 FORMAT_NAME = 'ai-summary'.freeze
 
@@ -75,28 +82,6 @@ STATIC_PUBLISHED_FILES = [
 ].freeze
 
 # --- Metrics ----------------------------------------------------------------
-# See the matching block in process/ai-summary.rb for why this is logfmt and
-# why every line carries a run_id.
-
-def ai_summary_run_id
-  $ai_summary_run_id ||= "#{(Time.now.utc.to_f * 1000).to_i}-#{Process.pid}"
-end
-
-def ai_summary_monotonic_ms
-  (Process.clock_gettime(Process::CLOCK_MONOTONIC) * 1000).round
-end
-
-def ai_summary_logfmt(fields)
-  fields.reject { |_k, v| v.nil? || v.to_s.empty? }.map do |key, value|
-    text = value.to_s
-    text.match?(/\A[\w.:+-]+\z/) ? "#{key}=#{text}" : "#{key}=#{text.inspect}"
-  end.join(' ')
-end
-
-def emit_ai_summary_metrics(logger, fields)
-  logger.info("AI_SUMMARY_METRICS v=1 #{ai_summary_logfmt(fields)}")
-end
-
 def read_json_or_nil(path)
   JSON.parse(File.read(path))
 rescue StandardError

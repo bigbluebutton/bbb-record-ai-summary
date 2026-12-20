@@ -1,7 +1,7 @@
 # Icons
 
 The icons of the published ai-summary page. `ai-summary.html.erb` inlines them
-with the `icon(name, size)` helper (see `process/ai-summary.rb`), so the page
+with the `icon(name, size)` helper (see `lib/templates.rb`), so the page
 makes no request for them. Each file is the upstream icon with its 24x24
 default size; the helper sets the size the page needs.
 

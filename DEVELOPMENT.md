@@ -38,8 +38,7 @@ This integration only works with LiveKit-enabled BigBlueButton deployments. See 
 | `src/scripts/post_archive/` | `/usr/local/bigbluebutton/core/scripts/post_archive/` |
 | `src/ai-summary/process/ai-summary.rb` | `/usr/local/bigbluebutton/core/scripts/process/` |
 | `src/ai-summary/publish/ai-summary.rb` | `/usr/local/bigbluebutton/core/scripts/publish/` |
-| `src/ai-summary/lib/llm_client.rb` | `/usr/local/bigbluebutton/core/lib/ai-summary/` |
-| `src/ai-summary/lib/config.rb` | `/usr/local/bigbluebutton/core/lib/ai-summary/` |
+| `src/ai-summary/lib/` (all `.rb` files and `extractors/`) | `/usr/local/bigbluebutton/core/lib/ai-summary/` |
 | `src/ai-summary/templates/` | `/usr/local/bigbluebutton/core/playback/ai-summary/` |
 | `src/ai-summary/ai-summary.yml` | `/usr/local/bigbluebutton/core/scripts/ai-summary.yml` |
 | `ai-summary-playback.nginx` | `/usr/share/bigbluebutton/nginx/ai-summary.nginx` |
