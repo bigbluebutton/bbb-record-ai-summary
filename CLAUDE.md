@@ -30,13 +30,14 @@ ruby src/scripts/transcription/openai_whisper.rb <audio.webm> <out.json> <events
 # Build / deploy
 ./build.sh                    # dpkg-buildpackage; outputs ../bbb-record-ai-summary_*.deb
 ./dch_version.sh              # prints Debian version derived from git tags
+./next_version.sh patch       # prints the tag the next release would get (patch|minor|major|X.Y.Z[-rc.N])
 ./deploy.sh [--dry-run]       # deploy source to a BBB server (auto-elevates with sudo)
 ./deploy.sh --install-whisper # additionally build/install local whisper.cpp fallback
 ```
 
 There is no test suite or linter. The dev harness (`dev/run_pipeline.sh` + `dev/README.md`) is the way to verify changes end-to-end: it unpacks a raw-recording tarball into `recording/raw/`, runs all three stages, and (on a BBB server with HTTPS) publishes a web preview. On a BBB server it runs the source scripts in dev mode via `bundle exec`; on a non-BBB machine `--setup-only` creates `/usr/local/bigbluebutton/core/` with a shim library (`dev/lib/recordandplayback.rb`) and symlinks the scripts into it.
 
-GitHub Actions builds the .deb on pushes/PRs to `main` and attaches it to releases; `publish-tag.yml` is a manual workflow that bumps the version and cuts a tag.
+GitHub Actions builds the .deb on pushes/PRs to `main`. Releases are made only with the manual `release.yml` workflow (build, tag, GitHub release with the .deb attached); see "Releasing" in DEVELOPMENT.md. The git tag is the only source of the version: do not bump `debian/changelog` by hand.
 
 ## BBB Recording Pipeline Integration
 

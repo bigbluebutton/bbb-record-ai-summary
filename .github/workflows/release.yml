@@ -1,0 +1,94 @@
+---
+name: Release
+run-name: "Release ${{ inputs.version || inputs.bump }}${{ inputs.dry_run && ' (dry run)' || '' }}"
+
+# Builds the package, then tags the commit and publishes the GitHub release with
+# the .deb attached. Everything is in one workflow because tags and releases made
+# with GITHUB_TOKEN do not trigger other workflows.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump, from the latest X.Y.Z release"
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Exact version instead of a bump, e.g. 1.0.0-rc.1"
+        required: false
+        type: string
+      dry_run:
+        description: "Dry run: build and check only, publish nothing"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Require main
+        if: ${{ !inputs.dry_run && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Releases are made from main; use a dry run on other branches."
+          exit 1
+
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Tags and history are needed to compute the version
+
+      - name: Compute version and tag locally
+        env:
+          REQUEST: ${{ inputs.version || inputs.bump }}
+        run: |
+          set -euo pipefail
+          VERSIONS=$(./next_version.sh "$REQUEST")
+          echo "$VERSIONS" | tee -a "$GITHUB_ENV"
+          NEW_TAG=$(sed -n 's/^NEW_TAG=//p' <<< "$VERSIONS")
+
+          # Not pushed until the package is built: dch_version.sh reads the version from it
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git tag -a "$NEW_TAG" -m "$NEW_TAG"
+
+      - name: Build Debian package
+        uses: ./.github/actions/build-deb-package
+
+      - name: Check that the package version matches the tag
+        run: |
+          set -euo pipefail
+          # Same mapping as dch_version.sh: v1.0.0-rc.1 -> 1.0.0~rc1
+          EXPECTED=$(sed -E 's/^v//; s/-(alpha|beta|rc)\./~\1/' <<< "$NEW_TAG")
+          ACTUAL=$(dpkg-deb -f artifacts/*.deb Version)
+          echo "Package version: $ACTUAL"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::Package version is $ACTUAL, expected $EXPECTED for $NEW_TAG"
+            exit 1
+          fi
+
+      # Draft first, so that the release only becomes visible once the .deb is attached
+      - name: Publish release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ARGS=(--draft --target "$GITHUB_SHA" --title "Release $NEW_TAG" --generate-notes)
+          if [ -n "$PREVIOUS_TAG" ]; then ARGS+=(--notes-start-tag "$PREVIOUS_TAG"); fi
+          if [[ "$NEW_TAG" == *-* ]]; then ARGS+=(--prerelease); fi
+
+          gh release create "$NEW_TAG" artifacts/*.deb "${ARGS[@]}"
+          git push origin "refs/tags/$NEW_TAG"
+          gh release edit "$NEW_TAG" --draft=false

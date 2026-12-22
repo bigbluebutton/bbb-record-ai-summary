@@ -20,6 +20,24 @@ Build the package:
 
 The output package is created as `../bbb-record-ai-summary_*.deb`.
 
+A local build takes its version from `debian/changelog`, which is not updated for each release. Packages built by GitHub Actions take it from the git tag.
+
+## Releasing
+
+Releases are made with the **Release** workflow: on GitHub, go to Actions → Release → Run workflow, on `main`.
+
+| Input | Meaning |
+|---|---|
+| `bump` | `patch`, `minor` or `major`, counted from the latest `X.Y.Z` release (pre-releases are ignored) |
+| `version` | Exact version, used instead of `bump`. For a pre-release: `1.0.0-rc.1` (also `-alpha.N`, `-beta.N`) |
+| `dry_run` | Build and check the package, publish nothing. Works on any branch; the `.deb` is kept as a workflow artifact |
+
+The workflow computes the version, builds the package, checks it, then pushes the tag and publishes the GitHub release with the `.deb` attached and notes generated from the merged pull requests. If the build or a check fails, no tag or release is created. If publishing itself fails, look for a leftover draft release: when the tag was already pushed, publish that draft by hand; otherwise delete it and run the workflow again.
+
+Do not create releases by hand on GitHub: they get no `.deb`. To see which tag a release would get, run `./next_version.sh patch` (or `minor`, `major`, or a version) with up-to-date tags.
+
+A pre-release sorts below the final version for `apt` and `dpkg` (`1.0.0~rc1` < `1.0.0`), so test servers upgrade normally to the final package.
+
 ## Deploy From Source
 
 This integration only works with LiveKit-enabled BigBlueButton deployments. See the [BigBlueButton LiveKit documentation](https://docs.bigbluebutton.org/new-features/#integration-with-livekit) before deploying.
